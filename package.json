@@ -25,6 +25,7 @@
     "admin:promote": "ts-node -r tsconfig-paths/register scripts/admin/promote.ts",
     "spike:auth-mongo": "ts-node -r tsconfig-paths/register scripts/spike/auth-mongo.spike.ts",
     "spike:repositories": "ts-node -r tsconfig-paths/register scripts/spike/repositories.spike.ts",
+    "qa:retrieval": "ts-node -r tsconfig-paths/register scripts/qa/retrieval-quality.ts",
     "eval": "ts-node -r tsconfig-paths/register scripts/eval/run.ts",
     "eval:smoke": "ts-node -r tsconfig-paths/register scripts/eval/run.ts smoke",
     "eval:all": "ts-node -r tsconfig-paths/register scripts/eval/run.ts --all"

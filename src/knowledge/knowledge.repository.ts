@@ -41,10 +41,13 @@ export interface SourceInput {
 /** pgvector accepts and returns vectors as text: `[0.1,-0.2,...]`. */
 export function toVectorLiteral(embedding: number[]): string {
   if (!embedding.length) throw new Error('Cannot build a vector literal from an empty array.');
-  for (const value of embedding) {
+  const parts = new Array<string>(embedding.length);
+  for (let index = 0; index < embedding.length; index += 1) {
+    const value = embedding[index];
     if (!Number.isFinite(value)) throw new Error('Embedding contains a non-finite value.');
+    parts[index] = value.toFixed(6);
   }
-  return `[${embedding.join(',')}]`;
+  return `[${parts.join(',')}]`;
 }
 
 export function parseVectorLiteral(value: string): number[] {
