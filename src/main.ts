@@ -61,7 +61,7 @@ async function bootstrap(): Promise<void> {
   app.enableShutdownHooks();
 
   await app.listen(config.port);
-  logger.log(`Mehmaan API listening on ${config.appBaseUrl}`);
+  logger.log(`Mehmaan API listening on port ${config.port} (${config.env.NODE_ENV})`);
 }
 
 process.on('unhandledRejection', (reason: unknown) => {
