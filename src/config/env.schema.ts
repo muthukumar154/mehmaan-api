@@ -25,6 +25,7 @@ export const envSchema = z.object({
   LLM_TEMPERATURE: z.coerce.number().min(0).max(2).default(0),
   LLM_FALLBACK_PROVIDER: z.string().default('gemini'),
   EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
+  EMBEDDING_PROVIDER: z.enum(['auto', 'openai', 'fake']).default('auto'),
 
   HOTEL_CONFIG_ENCRYPTION_KEY: z.string().optional(),
 

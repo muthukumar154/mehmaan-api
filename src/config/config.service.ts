@@ -96,6 +96,10 @@ export class ConfigService {
     return this.env.EMBEDDING_MODEL;
   }
 
+  get embeddingProvider(): 'auto' | 'openai' | 'fake' {
+    return this.env.EMBEDDING_PROVIDER;
+  }
+
   get openAiApiKey(): string | undefined {
     return clean(this.env.OPENAI_API_KEY);
   }

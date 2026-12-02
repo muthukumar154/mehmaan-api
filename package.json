@@ -21,6 +21,7 @@
     "kb:apply-schema": "ts-node -r tsconfig-paths/register scripts/db/apply-kb-schema.ts",
     "kb:ping": "ts-node -r tsconfig-paths/register scripts/db/kb-ping.ts",
     "seed:pilot": "ts-node -r tsconfig-paths/register scripts/seed/pilot-hotel.ts",
+    "seed:pilot-kb": "ts-node -r tsconfig-paths/register scripts/seed/pilot-kb.ts",
     "admin:promote": "ts-node -r tsconfig-paths/register scripts/admin/promote.ts",
     "spike:auth-mongo": "ts-node -r tsconfig-paths/register scripts/spike/auth-mongo.spike.ts",
     "spike:repositories": "ts-node -r tsconfig-paths/register scripts/spike/repositories.spike.ts",
