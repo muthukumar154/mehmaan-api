@@ -4,7 +4,13 @@ import {
   reciprocalRankFusion,
   type MmrCandidate,
 } from '../../../src/knowledge/fusion';
-import { lexicalCoverage, stem, tokenise, withinOneEdit } from '../../../src/common/text';
+import {
+  lexicalCoverage,
+  stem,
+  stripHeadingPath,
+  tokenise,
+  withinOneEdit,
+} from '../../../src/common/text';
 import { buildContext, type RankedChunk } from '../../../src/knowledge/retrieval.service';
 import { assert, assertAlmostEqual, assertEqual } from '../assert';
 
@@ -99,6 +105,23 @@ export const fusionCase = {
       1e-12,
     );
     assertAlmostEqual(lexicalCoverage([], tokenise('anything')), 0, 'empty query coverage', 1e-12);
+
+    // Heading paths are metadata, not answer text: a child section must not
+    // match the parent's words.
+    assertEqual(
+      stripHeadingPath('Breakfast > Room service\nRoom service runs 24 hours.'),
+      'Room service runs 24 hours.',
+      'heading path stripped',
+    );
+    assertAlmostEqual(
+      lexicalCoverage(
+        ['breakfast', 'time'],
+        tokenise(stripHeadingPath('Breakfast > Room service\nRoom service runs 24 hours.')),
+      ),
+      0,
+      'parent heading does not create a hit',
+      1e-12,
+    );
 
     // ── Context assembly ───────────────────────────────────────────────
     const chunks = [

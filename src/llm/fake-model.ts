@@ -1,0 +1,122 @@
+import { inferIntent, isGreeting } from '../common/intents';
+import type { CompletionRequest } from './model.service';
+
+/**
+ * Deterministic stand-in for a chat model.
+ *
+ * Used when no provider key is configured in development, and by the eval suite
+ * so orchestration can be tested without network calls or non-determinism. It
+ * is deliberately dumb: it echoes the most relevant knowledge-base sentence and
+ * escalates when there is nothing to echo. It must never serve real guests, and
+ * the model service refuses it in production.
+ */
+
+const GREETING_REPLY = 'Hello! How can I help you today?';
+const NO_CONTEXT_REPLY =
+  "I don't have that detail to hand. I'll confirm with the hotel team and get back to you shortly.";
+const ESCALATION_REPLY =
+  "I'm sorry about that. I've flagged this for the hotel team and someone will follow up with you shortly.";
+
+const MAX_REPLY_CHARS = 600;
+
+export function fakeCompletion(request: CompletionRequest): string {
+  const guestMessage = latestGuestMessage(request.messages);
+  const intent = inferIntent(guestMessage);
+
+  if (intent === 'complaint') {
+    return request.json
+      ? decision(ESCALATION_REPLY, intent, 0.4, true, 'guest_complaint')
+      : ESCALATION_REPLY;
+  }
+
+  const notice = firstNotice(request.system);
+  if (notice) {
+    const reply = truncate(`${notice}`, MAX_REPLY_CHARS);
+    return request.json ? decision(reply, intent, 0.7, false) : reply;
+  }
+
+  if (isGreeting(guestMessage)) {
+    return request.json ? decision(GREETING_REPLY, intent, 0.9, false) : GREETING_REPLY;
+  }
+
+  const excerpt = firstExcerpt(request.system);
+  if (!excerpt) {
+    return request.json
+      ? decision(NO_CONTEXT_REPLY, intent, 0.2, true, 'no_knowledge_match')
+      : NO_CONTEXT_REPLY;
+  }
+
+  const reply = truncate(sentences(excerpt, 2), MAX_REPLY_CHARS);
+  return request.json ? decision(reply, intent, 0.75, false) : reply;
+}
+
+function decision(
+  reply: string,
+  intent: string,
+  confidence: number,
+  needsHuman: boolean,
+  handoffReason?: string,
+): string {
+  return JSON.stringify({
+    reply,
+    intent,
+    confidence,
+    needsHuman,
+    handoffReason: handoffReason ?? null,
+    askedQuestion: null,
+  });
+}
+
+function latestGuestMessage(messages: CompletionRequest['messages']): string {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    if (messages[index].role === 'user') return messages[index].content;
+  }
+  return '';
+}
+
+/**
+ * Reads the first live notice from a rendered context block. Notices outrank
+ * the knowledge base, so the fake model does the same.
+ */
+function firstNotice(system: string): string | null {
+  const header = system.indexOf('CURRENT HOTEL NOTICES');
+  if (header < 0) return null;
+  const line = /^-\s+([^:]{2,80}):\s+(.+)$/m.exec(system.slice(header));
+  if (!line) return null;
+  return `${line[1].trim()}: ${line[2].trim()}`;
+}
+
+/** First knowledge-base excerpt body, with the numbered title and heading path removed. */
+function firstExcerpt(system: string): string | null {
+  const header = system.indexOf('KNOWLEDGE BASE EXCERPTS:');
+  if (header < 0) return null;
+
+  const body = system.slice(header + 'KNOWLEDGE BASE EXCERPTS:'.length);
+  const block = /(?:^|\n\n)\[1\]\s+[^\n]+\n([\s\S]*?)(?=\n\n\[\d+\]|$)/.exec(body.trim());
+  if (!block) return null;
+
+  const lines = block[1]
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  // Drop the heading path ("Dining at Neem > Breakfast") that the chunker
+  // prefixes; the answer sentence follows it.
+  while (lines.length && / > /.test(lines[0])) lines.shift();
+
+  const text = lines.join(' ').trim();
+  return text || null;
+}
+
+function sentences(text: string, count: number): string {
+  const matches = text.match(/[^.!?।]+[.!?।]+/g);
+  if (!matches?.length) return text;
+  return matches.slice(0, count).join(' ').trim();
+}
+
+function truncate(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${cut.slice(0, lastSpace > max * 0.6 ? lastSpace : max).trim()}…`;
+}

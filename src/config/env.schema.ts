@@ -20,10 +20,10 @@ export const envSchema = z.object({
 
   OPENAI_API_KEY: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
-  LLM_PROVIDER: z.string().default('openai'),
+  LLM_PROVIDER: z.enum(['auto', 'openai', 'gemini', 'fake']).default('auto'),
   LLM_MODEL: z.string().optional(),
   LLM_TEMPERATURE: z.coerce.number().min(0).max(2).default(0),
-  LLM_FALLBACK_PROVIDER: z.string().default('gemini'),
+  LLM_FALLBACK_PROVIDER: z.enum(['openai', 'gemini']).default('gemini'),
   EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
   EMBEDDING_PROVIDER: z.enum(['auto', 'openai', 'fake']).default('auto'),
 

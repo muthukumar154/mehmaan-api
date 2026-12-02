@@ -1,7 +1,7 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import { lexicalCoverage, tokenise } from '../common/text';
+import { lexicalCoverage, stripHeadingPath, tokenise } from '../common/text';
 import { EmbeddingsService, EMBEDDING_DIMENSIONS } from '../llm/embeddings.service';
 import { mmrSelect, reciprocalRankFusion, type Fused } from './fusion';
 import { KnowledgeRepository, type RetrievedChunk } from './knowledge.repository';
@@ -122,7 +122,13 @@ export class RetrievalService {
     const queryTokens = tokenise(trimmed);
     if (queryTokens.length) {
       for (const entry of fused) {
-        const coverage = lexicalCoverage(queryTokens, tokenise(entry.item.content));
+        // Heading paths give every child section the parent's words, which
+        // would make "Room service" match a breakfast-time question. Score the
+        // body only.
+        const coverage = lexicalCoverage(
+          queryTokens,
+          tokenise(stripHeadingPath(entry.item.content)),
+        );
         entry.score *= 1 + COVERAGE_BOOST * coverage;
       }
       fused.sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id));

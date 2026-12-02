@@ -76,7 +76,7 @@ export class ConfigService {
   }
 
   // ── Models ─────────────────────────────────────────────────────────
-  get llmProvider(): string {
+  get llmProvider(): 'auto' | 'openai' | 'gemini' | 'fake' {
     return this.env.LLM_PROVIDER;
   }
 
@@ -88,7 +88,7 @@ export class ConfigService {
     return this.env.LLM_TEMPERATURE;
   }
 
-  get llmFallbackProvider(): string {
+  get llmFallbackProvider(): 'openai' | 'gemini' {
     return this.env.LLM_FALLBACK_PROVIDER;
   }
 

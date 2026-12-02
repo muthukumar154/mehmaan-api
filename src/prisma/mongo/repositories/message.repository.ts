@@ -50,4 +50,23 @@ export class MessageRepository {
   findByWaMessageId(waMessageId: string): Promise<Message | null> {
     return this.client.message.findFirst({ where: { waMessageId } });
   }
+
+  /**
+   * Idempotency lookup. A retried request carries the same clientMessageId, so
+   * the first write wins and the retry returns the reply already produced.
+   */
+  findByClientMessageId(
+    conversationId: string,
+    clientMessageId: string,
+    role?: string,
+  ): Promise<Message | null> {
+    return this.client.message.findFirst({
+      where: {
+        conversationId,
+        clientMessageId,
+        ...(role ? { role } : {}),
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
 }

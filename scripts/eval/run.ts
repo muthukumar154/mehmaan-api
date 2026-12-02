@@ -4,7 +4,10 @@ import { fusionCase } from './cases/fusion';
 import { kbRetrievalCase } from './cases/kb-retrieval';
 import { kbSqlCase } from './cases/kb-sql';
 import { policyCase } from './cases/policy';
+import { promptCase } from './cases/prompt';
+import { replyFlowCase } from './cases/reply-flow';
 import { smokeCase } from './cases/smoke';
+import { structuredCase } from './cases/structured';
 
 interface EvalCase {
   name: string;
@@ -19,6 +22,9 @@ const CASES: EvalCase[] = [
   chunkingCase,
   fusionCase,
   kbRetrievalCase,
+  promptCase,
+  structuredCase,
+  replyFlowCase,
 ];
 
 async function main(): Promise<void> {

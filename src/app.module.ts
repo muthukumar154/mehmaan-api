@@ -7,6 +7,7 @@ import { SessionGuard } from './auth/guards/session.guard';
 import { ConfigModule } from './config/config.module';
 import { HealthModule } from './health/health.module';
 import { HotelsModule } from './hotels/hotels.module';
+import { AgentModule } from './agent/agent.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
 import { ObservabilityModule } from './observability/observability.module';
 import { PrismaModule } from './prisma/prisma.module';
@@ -22,6 +23,7 @@ import { MongoRepositoriesModule } from './prisma/mongo/repositories/repositorie
     AuthModule,
     HotelsModule,
     KnowledgeModule,
+    AgentModule,
     HealthModule,
   ],
   providers: [

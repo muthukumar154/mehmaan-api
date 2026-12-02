@@ -281,6 +281,7 @@ model Message {
   hotelId        String
   conversationId String
   waMessageId    String?
+  clientMessageId String?
   direction      String
   role           String
   type           String   @default("text")
@@ -290,6 +291,7 @@ model Message {
   createdAt      DateTime @default(now())
 
   @@index([conversationId, createdAt])
+  @@index([conversationId, clientMessageId])
   @@index([waMessageId])
   @@map("messages")
 }

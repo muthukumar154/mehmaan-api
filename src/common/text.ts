@@ -120,6 +120,14 @@ export function tokenise(text: string): string[] {
     .map(stem);
 }
 
+/** Removes chunker heading-path lines ("Dining > Breakfast") from chunk text. */
+export function stripHeadingPath(content: string): string {
+  return content
+    .split('\n')
+    .filter((line) => !line.includes(' > '))
+    .join('\n');
+}
+
 /**
  * Share of meaningful query terms present in the chunk, allowing one typo.
  *
