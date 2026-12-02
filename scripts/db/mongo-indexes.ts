@@ -1,0 +1,118 @@
+import 'reflect-metadata';
+import * as dotenv from 'dotenv';
+
+dotenv.config();
+
+import { mongoClient } from '../../src/prisma/mongo.client';
+
+/**
+ * Creates the indexes Prisma cannot express on MongoDB: TTL expiry.
+ *
+ * Declarative indexes live in prisma/mongo/schema.prisma and are applied by
+ * `pnpm db:push:mongo`. Everything here is additive and idempotent, so it is
+ * safe to run after every push and on every deploy.
+ */
+
+interface TtlIndex {
+  collection: string;
+  name: string;
+  field: string;
+  expireAfterSeconds: number;
+}
+
+const TTL_INDEXES: TtlIndex[] = [
+  // Better Auth sessions: Mongo removes expired sessions.
+  {
+    collection: 'sessions',
+    name: 'sessions_expiresAt_ttl',
+    field: 'expiresAt',
+    expireAfterSeconds: 0,
+  },
+  // Raw webhook payloads are an idempotency + debugging record, not an archive.
+  {
+    collection: 'webhook_events',
+    name: 'webhook_events_receivedAt_ttl',
+    field: 'receivedAt',
+    expireAfterSeconds: 60 * 60 * 24 * 30,
+  },
+];
+
+interface ExistingIndex {
+  name?: string;
+  key?: Record<string, number>;
+  expireAfterSeconds?: number;
+}
+
+async function listIndexes(collection: string): Promise<ExistingIndex[]> {
+  try {
+    const result = (await mongoClient.$runCommandRaw({
+      listIndexes: collection,
+    })) as { cursor?: { firstBatch?: ExistingIndex[] } };
+    return result.cursor?.firstBatch ?? [];
+  } catch {
+    // Collection does not exist yet.
+    return [];
+  }
+}
+
+/** True when another index already owns the same key pattern. */
+function conflictingIndex(indexes: ExistingIndex[], field: string): ExistingIndex | undefined {
+  return indexes.find(
+    (index) =>
+      index.key &&
+      index.key[field] === 1 &&
+      Object.keys(index.key).length === 1 &&
+      typeof index.expireAfterSeconds !== 'number',
+  );
+}
+
+async function main(): Promise<void> {
+  if (!process.env.MONGODB_URL?.trim()) throw new Error('MONGODB_URL is required.');
+
+  await mongoClient.$connect();
+
+  let created = 0;
+  let present = 0;
+
+  try {
+    for (const index of TTL_INDEXES) {
+      const indexes = await listIndexes(index.collection);
+
+      if (indexes.some((existing) => existing.name === index.name)) {
+        present += 1;
+        console.log(`= ${index.collection}.${index.name} (present)`);
+        continue;
+      }
+
+      const conflict = conflictingIndex(indexes, index.field);
+      if (conflict) {
+        throw new Error(
+          `${index.collection} already has a non-TTL index "${conflict.name}" on ${index.field}. ` +
+            `Remove that @@index from the Prisma schema so the TTL index can own the key.`,
+        );
+      }
+
+      await mongoClient.$runCommandRaw({
+        createIndexes: index.collection,
+        indexes: [
+          {
+            key: { [index.field]: 1 },
+            name: index.name,
+            expireAfterSeconds: index.expireAfterSeconds,
+          },
+        ],
+      });
+      created += 1;
+      console.log(`+ ${index.collection}.${index.name} (ttl ${index.expireAfterSeconds}s)`);
+    }
+  } finally {
+    await mongoClient.$disconnect();
+  }
+
+  console.log(`\ncreated ${created}, present ${present}`);
+}
+
+main().catch((error: unknown) => {
+  console.error('Index apply failed:', error instanceof Error ? error.message : error);
+  process.exitCode = 1;
+});

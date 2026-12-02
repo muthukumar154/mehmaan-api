@@ -1,6 +1,6 @@
-// Mehmaan AI — MongoDB datasource (app data).
-// No relations, no migrations: apply with `pnpm db:push:mongo` in dev only.
-// Indexes live in scripts/db/mongo-indexes.ts.
+// Mehmaan AI — MongoDB datasource (app data). No relations, no migrations.
+// Collections/indexes are applied with `pnpm db:push:mongo`; TTL and partial
+// indexes that Prisma cannot express live in scripts/db/mongo-indexes.ts.
 
 generator client {
   provider = "prisma-client-js"
@@ -24,7 +24,7 @@ model User {
   updatedAt     DateTime  @updatedAt
 
   // admin plugin
-  role       String?
+  role       String?   @default("user")
   banned     Boolean?  @default(false)
   banReason  String?
   banExpires DateTime?
@@ -119,26 +119,345 @@ model Invitation {
   @@map("invitations")
 }
 
-// ── Mehmaan domain ────────────────────────────────────────────────────
+// ── Hotel ─────────────────────────────────────────────────────────────
+
+type HotelAddress {
+  line1     String?
+  line2     String?
+  city      String?
+  state     String?
+  pincode   String?
+  country   String?
+  mapsUrl   String?
+  latitude  Float?
+  longitude Float?
+}
+
+type HotelContact {
+  phone    String?
+  whatsapp String?
+  email    String?
+  website  String?
+}
+
+type HotelPersona {
+  agentName      String
+  tone           String
+  greeting       String?
+  signOff        String?
+  welcomeImageUrl String?
+  defaultLocale  String
+  locales        String[]
+  useEmoji       Boolean
+}
+
+type HotelProvider {
+  type           String
+  defaultRoomId  String?
+  showPrices     Boolean
+}
+
+type HotelChannel {
+  whatsappEnabled         Boolean
+  whatsappDisplayName     String?
+  whatsappPhoneNumberId   String?
+  flowEnabled             Boolean
+  flowId                  String?
+}
 
 model Hotel {
-  id        String   @id @map("_id")
-  slug      String   @unique
-  name      String
-  timezone  String   @default("Asia/Kolkata")
+  id             String   @id @map("_id")
+  organizationId String   @unique
+  slug           String   @unique
+  name           String
+  timezone       String   @default("Asia/Kolkata")
+  status         String   @default("active")
+
+  address HotelAddress?
+  contact HotelContact?
+  persona HotelPersona
+  provider HotelProvider
+  channel  HotelChannel
+
+  kbVersion      Int       @default(0)
+  lastIngestedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([status])
   @@map("hotels")
 }
 
 model HotelSecret {
-  id                    String   @id @map("_id")
-  hotelId               String   @unique
-  whatsappToken         String?
-  whatsappPhoneNumberId String?
-  djuboApiKey           String?
-  updatedAt             DateTime @updatedAt
+  id                       String   @id @map("_id")
+  hotelId                  String   @unique
+  whatsappToken            String?
+  whatsappBusinessAccountId String?
+  djuboApiKey              String?
+  djuboHotelId             String?
+  updatedAt                DateTime @updatedAt
 
   @@map("hotel_secrets")
+}
+
+// ── Conversations ─────────────────────────────────────────────────────
+
+type ConversationMessage {
+  id        String
+  direction String
+  role      String
+  type      String
+  text      String?
+  mediaId   String?
+  payload   Json?
+  createdAt DateTime
+}
+
+type ConversationContact {
+  phone  String?
+  name   String?
+  locale String?
+}
+
+type ConversationHandoff {
+  requestedAt DateTime?
+  reason      String?
+  assignedTo  String?
+}
+
+type ConversationStay {
+  checkIn  String?
+  checkOut String?
+  adults   Int?
+  children Int?
+  rooms    Int?
+}
+
+type ConversationContext {
+  intent        String?
+  stage         String?
+  pendingFields String[]
+  selectedRoom  String?
+  stay          ConversationStay?
+  lastAskedAt   DateTime?
+}
+
+model Conversation {
+  id            String @id @map("_id")
+  hotelId       String
+  channel       String @default("whatsapp")
+  channelUserId String
+
+  contact ConversationContact
+  status  String               @default("active")
+  handoff ConversationHandoff?
+  context ConversationContext?
+
+  facts              Json?
+  botPaused          Boolean   @default(false)
+  serviceWindowEndsAt DateTime?
+
+  leadId    String?
+  inquiryId String?
+
+  // Last N turns kept inline for prompt assembly; older ones live in `messages`.
+  messages     ConversationMessage[]
+  messageCount Int                  @default(0)
+
+  lastMessageAt DateTime?
+  lastInboundAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([hotelId, channel, channelUserId])
+  @@index([hotelId, status])
+  @@index([hotelId, lastMessageAt])
+  @@map("conversations")
+}
+
+model Message {
+  id             String   @id @map("_id")
+  hotelId        String
+  conversationId String
+  waMessageId    String?
+  direction      String
+  role           String
+  type           String   @default("text")
+  text           String?
+  mediaId        String?
+  payload        Json?
+  createdAt      DateTime @default(now())
+
+  @@index([conversationId, createdAt])
+  @@index([waMessageId])
+  @@map("messages")
+}
+
+// ── Sales pipeline ────────────────────────────────────────────────────
+
+model Lead {
+  id             String   @id @map("_id")
+  hotelId        String
+  conversationId String?
+  phone          String?
+  name           String?
+  email          String?
+  source         String   @default("whatsapp")
+  status         String   @default("new")
+  intent         String?
+  lastActivityAt DateTime @default(now())
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([hotelId, status])
+  @@index([hotelId, phone])
+  @@map("leads")
+}
+
+type InquiryRoom {
+  providerRoomId String?
+  name           String?
+  ratePlanId     String?
+  nightlyRate    Float?
+  currency       String?
+}
+
+type InquiryGuest {
+  name  String?
+  phone String?
+  email String?
+}
+
+type InquiryProviderRef {
+  type     String
+  quoteId  String?
+  quotedAt DateTime?
+}
+
+model Inquiry {
+  id             String   @id @map("_id")
+  hotelId        String
+  leadId         String
+  conversationId String?
+  status         String   @default("collecting")
+
+  stay  ConversationStay
+  room  InquiryRoom?
+  guest InquiryGuest?
+
+  notes    String?
+  provider InquiryProviderRef?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([hotelId, status, createdAt])
+  @@index([leadId])
+  @@map("inquiries")
+}
+
+model InquiryEvent {
+  id        String   @id @map("_id")
+  hotelId   String
+  inquiryId String
+  type      String
+  fromStatus String?
+  toStatus  String?
+  actorType String   @default("system")
+  actorId   String?
+  payload   Json?
+  createdAt DateTime @default(now())
+
+  @@index([inquiryId, createdAt])
+  @@map("inquiry_events")
+}
+
+// ── Operations ────────────────────────────────────────────────────────
+
+model EmailOutbox {
+  id             String    @id @map("_id")
+  hotelId        String?
+  to             String[]
+  subject        String
+  templateId     String
+  payload        Json
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  nextAttemptAt  DateTime  @default(now())
+  lastError      String?
+  sentAt         DateTime?
+  idempotencyKey String    @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@map("email_outbox")
+}
+
+model KnowledgeGap {
+  id            String   @id @map("_id")
+  hotelId       String
+  question      String
+  normalized    String
+  hash          String
+  occurrences   Int      @default(1)
+  status        String   @default("open")
+  conversationId String?
+  resolvedSourceId String?
+  lastAskedAt   DateTime @default(now())
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([hotelId, hash])
+  @@index([hotelId, status, lastAskedAt])
+  @@map("knowledge_gaps")
+}
+
+model WebhookEvent {
+  id          String    @id @map("_id")
+  provider    String
+  eventId     String
+  hotelId     String?
+  status      String    @default("received")
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+  error       String?
+  payload     Json?
+
+  @@unique([provider, eventId])
+  @@map("webhook_events")
+}
+
+model OutboxJob {
+  id             String    @id @map("_id")
+  type           String
+  payload        Json
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  nextAttemptAt  DateTime  @default(now())
+  leaseUntil     DateTime?
+  lastError      String?
+  idempotencyKey String    @unique
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@map("outbox_jobs")
+}
+
+model AuditLog {
+  id          String   @id @map("_id")
+  hotelId     String?
+  actorUserId String?
+  action      String
+  targetType  String?
+  targetId    String?
+  metadata    Json?
+  ip          String?
+  createdAt   DateTime @default(now())
+
+  @@index([hotelId, createdAt])
+  @@index([actorUserId, createdAt])
+  @@map("audit_logs")
 }

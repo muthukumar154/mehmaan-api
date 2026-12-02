@@ -36,11 +36,112 @@ async function main(): Promise<void> {
     create: { id: randomUUID().replace(/-/g, ''), slug, name },
   });
 
-  const hotel = await mongoClient.hotel.upsert({
-    where: { slug },
-    update: { name, timezone },
-    create: { id: randomUUID().replace(/-/g, ''), slug, name, timezone },
+  const defaults = {
+    address: {
+      line1: null,
+      line2: null,
+      city: null,
+      state: null,
+      pincode: null,
+      country: 'India',
+      mapsUrl: null,
+      latitude: null,
+      longitude: null,
+    },
+    contact: { phone: null, whatsapp: null, email: null, website: null },
+    persona: {
+      agentName: 'Mehmaan',
+      tone: 'warm, concise and helpful',
+      greeting: null,
+      signOff: null,
+      welcomeImageUrl: null,
+      defaultLocale: 'en',
+      locales: ['en', 'hi'],
+      useEmoji: true,
+    },
+    provider: { type: 'none', defaultRoomId: null, showPrices: false },
+    channel: {
+      whatsappEnabled: false,
+      whatsappDisplayName: null,
+      whatsappPhoneNumberId: null,
+      flowEnabled: false,
+      flowId: null,
+    },
+  };
+
+  await mongoClient.$runCommandRaw({
+    update: 'hotels',
+    updates: [
+      {
+        q: { slug },
+        u: { $set: { organizationId: organization.id } },
+        multi: true,
+      },
+    ],
   });
+
+  // Prisma cannot read a document whose non-null composite fields are missing
+  // (it fails with "Attempted to serialize 'null'"), so legacy hotel documents
+  // are repaired with a raw update before any typed read.
+  await mongoClient.$runCommandRaw({
+    update: 'hotels',
+    updates: [
+      {
+        q: { persona: { $exists: false } },
+        u: { $set: { persona: defaults.persona } },
+        multi: true,
+      },
+      {
+        q: { provider: { $exists: false } },
+        u: { $set: { provider: defaults.provider } },
+        multi: true,
+      },
+      {
+        q: { channel: { $exists: false } },
+        u: { $set: { channel: defaults.channel } },
+        multi: true,
+      },
+      {
+        q: { address: { $exists: false } },
+        u: { $set: { address: defaults.address } },
+        multi: true,
+      },
+      {
+        q: { contact: { $exists: false } },
+        u: { $set: { contact: defaults.contact } },
+        multi: true,
+      },
+    ],
+  });
+
+  let hotel = await mongoClient.hotel.findUnique({ where: { slug } });
+  if (!hotel) {
+    hotel = await mongoClient.hotel.create({
+      data: {
+        id: randomUUID().replace(/-/g, ''),
+        organizationId: organization.id,
+        slug,
+        name,
+        timezone,
+        ...defaults,
+      },
+    });
+  } else {
+    hotel = await mongoClient.hotel.update({
+      where: { id: hotel.id },
+      data: {
+        name,
+        timezone,
+        organizationId: organization.id,
+        // Backfill documents created before persona/provider/channel existed.
+        ...(hotel.persona ? {} : { persona: defaults.persona }),
+        ...(hotel.provider ? {} : { provider: defaults.provider }),
+        ...(hotel.channel ? {} : { channel: defaults.channel }),
+        ...(hotel.address ? {} : { address: defaults.address }),
+        ...(hotel.contact ? {} : { contact: defaults.contact }),
+      },
+    });
+  }
 
   console.log(`hotel:        ${hotel.slug} (${hotel.id})`);
   console.log(`organization: ${organization.slug} (${organization.id})`);

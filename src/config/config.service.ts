@@ -148,7 +148,12 @@ export class ConfigService {
       return;
     }
 
-    const required = ['MONGODB_URL', 'KB_DATABASE_URL', 'BETTER_AUTH_SECRET'] as const;
+    const required = [
+      'MONGODB_URL',
+      'KB_DATABASE_URL',
+      'BETTER_AUTH_SECRET',
+      'HOTEL_CONFIG_ENCRYPTION_KEY',
+    ] as const;
     const missing = required.filter((key) => !clean(process.env[key]));
     if (missing.length) {
       throw new Error(`Missing required production env: ${missing.join(', ')}`);

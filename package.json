@@ -17,10 +17,13 @@
     "db:generate": "prisma generate --schema prisma/mongo/schema.prisma && prisma generate --schema prisma/kb/schema.prisma",
     "db:push:mongo": "prisma db push --schema prisma/mongo/schema.prisma",
     "db:push:kb": "prisma db push --schema prisma/kb/schema.prisma",
+    "db:indexes": "ts-node -r tsconfig-paths/register scripts/db/mongo-indexes.ts",
     "kb:apply-schema": "ts-node -r tsconfig-paths/register scripts/db/apply-kb-schema.ts",
     "kb:ping": "ts-node -r tsconfig-paths/register scripts/db/kb-ping.ts",
     "seed:pilot": "ts-node -r tsconfig-paths/register scripts/seed/pilot-hotel.ts",
+    "admin:promote": "ts-node -r tsconfig-paths/register scripts/admin/promote.ts",
     "spike:auth-mongo": "ts-node -r tsconfig-paths/register scripts/spike/auth-mongo.spike.ts",
+    "spike:repositories": "ts-node -r tsconfig-paths/register scripts/spike/repositories.spike.ts",
     "eval": "ts-node -r tsconfig-paths/register scripts/eval/run.ts",
     "eval:smoke": "ts-node -r tsconfig-paths/register scripts/eval/run.ts smoke",
     "eval:all": "ts-node -r tsconfig-paths/register scripts/eval/run.ts --all"

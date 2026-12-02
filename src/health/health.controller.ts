@@ -1,4 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
+import { Public } from '../auth/decorators';
 import { ConfigService } from '../config/config.service';
 import { KbPrismaService } from '../prisma/kb-prisma.service';
 import { MongoPrismaService } from '../prisma/mongo-prisma.service';
@@ -35,6 +36,7 @@ export class HealthController {
     private readonly kb: KbPrismaService,
   ) {}
 
+  @Public()
   @Get()
   async check() {
     const [mongo, kb] = await Promise.all([this.checkMongo(), this.checkKb()]);

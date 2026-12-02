@@ -1,4 +1,6 @@
+import { cryptoCase } from './cases/crypto';
 import { kbSqlCase } from './cases/kb-sql';
+import { policyCase } from './cases/policy';
 import { smokeCase } from './cases/smoke';
 
 interface EvalCase {
@@ -6,7 +8,7 @@ interface EvalCase {
   run: () => void | Promise<void>;
 }
 
-const CASES: EvalCase[] = [smokeCase, kbSqlCase];
+const CASES: EvalCase[] = [smokeCase, kbSqlCase, cryptoCase, policyCase];
 
 async function main(): Promise<void> {
   const filter = process.argv[2];

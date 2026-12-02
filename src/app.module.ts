@@ -1,21 +1,32 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { SentryGlobalFilter, SentryModule } from '@sentry/nestjs/setup';
 import { AuthModule } from './auth/auth.module';
+import { PermissionGuard } from './auth/guards/permission.guard';
+import { SessionGuard } from './auth/guards/session.guard';
 import { ConfigModule } from './config/config.module';
 import { HealthModule } from './health/health.module';
+import { HotelsModule } from './hotels/hotels.module';
 import { ObservabilityModule } from './observability/observability.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { MongoRepositoriesModule } from './prisma/mongo/repositories/repositories.module';
 
 @Module({
   imports: [
     SentryModule.forRoot(),
     ConfigModule,
     PrismaModule,
+    MongoRepositoriesModule,
     ObservabilityModule,
     AuthModule,
+    HotelsModule,
     HealthModule,
   ],
-  providers: [{ provide: APP_FILTER, useClass: SentryGlobalFilter }],
+  providers: [
+    // Order matters: authenticate first, then authorize.
+    { provide: APP_GUARD, useClass: SessionGuard },
+    { provide: APP_GUARD, useClass: PermissionGuard },
+    { provide: APP_FILTER, useClass: SentryGlobalFilter },
+  ],
 })
 export class AppModule {}
