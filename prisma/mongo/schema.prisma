@@ -1,0 +1,144 @@
+// Mehmaan AI — MongoDB datasource (app data).
+// No relations, no migrations: apply with `pnpm db:push:mongo` in dev only.
+// Indexes live in scripts/db/mongo-indexes.ts.
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../src/generated/prisma-mongo"
+}
+
+datasource db {
+  provider = "mongodb"
+  url      = env("MONGODB_URL")
+}
+
+// ── Better Auth ───────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @map("_id")
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // admin plugin
+  role       String?
+  banned     Boolean?  @default(false)
+  banReason  String?
+  banExpires DateTime?
+
+  @@map("users")
+}
+
+model Session {
+  id                   String   @id @map("_id")
+  expiresAt            DateTime
+  token                String   @unique
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  ipAddress            String?
+  userAgent            String?
+  userId               String
+  activeOrganizationId String?
+  impersonatedBy       String?
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id @map("_id")
+  accountId             String
+  providerId            String
+  userId                String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String    @id @map("_id")
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime? @default(now())
+  updatedAt  DateTime? @updatedAt
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+// organization plugin — one Organization per hotel
+
+model Organization {
+  id        String   @id @map("_id")
+  name      String
+  slug      String   @unique
+  logo      String?
+  metadata  String?
+  createdAt DateTime @default(now())
+
+  @@map("organizations")
+}
+
+model Member {
+  id             String   @id @map("_id")
+  organizationId String
+  userId         String
+  role           String
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([userId])
+  @@map("members")
+}
+
+model Invitation {
+  id             String   @id @map("_id")
+  organizationId String
+  email          String
+  role           String?
+  status         String   @default("pending")
+  expiresAt      DateTime
+  inviterId      String
+  createdAt      DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([email])
+  @@map("invitations")
+}
+
+// ── Mehmaan domain ────────────────────────────────────────────────────
+
+model Hotel {
+  id        String   @id @map("_id")
+  slug      String   @unique
+  name      String
+  timezone  String   @default("Asia/Kolkata")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("hotels")
+}
+
+model HotelSecret {
+  id                    String   @id @map("_id")
+  hotelId               String   @unique
+  whatsappToken         String?
+  whatsappPhoneNumberId String?
+  djuboApiKey           String?
+  updatedAt             DateTime @updatedAt
+
+  @@map("hotel_secrets")
+}

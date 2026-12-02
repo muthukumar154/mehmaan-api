@@ -1,0 +1,99 @@
+// Mehmaan AI — Supabase Postgres datasource (knowledge base only).
+// The real DDL is prisma/kb/sql/001_init.sql: pgvector and generated tsvector
+// columns cannot be created reliably by `prisma db push`. Never run
+// `prisma db push` against this schema on a shared database.
+
+generator client {
+  provider = "prisma-client-js"
+  output   = "../../src/generated/prisma-kb"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("KB_DATABASE_URL")
+  directUrl = env("KB_DIRECT_URL")
+}
+
+model KnowledgeSource {
+  id          String   @id @default(uuid()) @db.Uuid
+  hotelId     String   @map("hotel_id")
+  type        String
+  title       String
+  externalKey String   @map("external_key")
+  version     Int      @default(1)
+  active      Boolean  @default(true)
+  metadata    Json?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  chunks KnowledgeChunk[]
+
+  @@unique([hotelId, externalKey, version])
+  @@index([hotelId, active])
+  @@map("knowledge_sources")
+}
+
+model KnowledgeChunk {
+  id         String                      @id @default(uuid()) @db.Uuid
+  sourceId   String                      @map("source_id") @db.Uuid
+  hotelId    String                      @map("hotel_id")
+  chunkIndex Int                         @map("chunk_index")
+  content    String
+  contentTsv Unsupported("tsvector")?    @map("content_tsv")
+  embedding  Unsupported("vector(1536)")?
+  active     Boolean                     @default(true)
+  createdAt  DateTime                    @default(now()) @map("created_at")
+
+  source KnowledgeSource @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([hotelId, active])
+  @@index([sourceId])
+  @@map("knowledge_chunks")
+}
+
+model KnowledgeOverride {
+  id            String    @id @default(uuid()) @db.Uuid
+  hotelId       String    @map("hotel_id")
+  title         String
+  body          String
+  effectiveFrom DateTime? @map("effective_from")
+  effectiveTo   DateTime? @map("effective_to")
+  active        Boolean   @default(true)
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@index([hotelId, active])
+  @@map("knowledge_overrides")
+}
+
+model KnowledgeAnswerCache {
+  id                  String                      @id @default(uuid()) @db.Uuid
+  hotelId             String                      @map("hotel_id")
+  language            String                      @default("en")
+  queryHash           String                      @map("query_hash")
+  normalizedQuestion  String                      @map("normalized_question")
+  embedding           Unsupported("vector(1536)")?
+  answer              String
+  contextFingerprint  String                      @map("context_fingerprint")
+  expiresAt           DateTime                    @map("expires_at")
+  createdAt           DateTime                    @default(now()) @map("created_at")
+
+  @@unique([hotelId, queryHash, contextFingerprint])
+  @@index([hotelId, expiresAt])
+  @@map("knowledge_answer_cache")
+}
+
+model KnowledgeIngestionJob {
+  id         String    @id @default(uuid()) @db.Uuid
+  sourceId   String    @map("source_id") @db.Uuid
+  hotelId    String    @map("hotel_id")
+  status     String    @default("pending")
+  attempts   Int       @default(0)
+  leaseUntil DateTime? @map("lease_until")
+  lastError  String?   @map("last_error")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  @@index([status, leaseUntil])
+  @@map("knowledge_ingestion_jobs")
+}

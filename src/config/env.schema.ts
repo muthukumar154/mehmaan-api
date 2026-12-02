@@ -1,0 +1,46 @@
+import { z } from 'zod';
+
+/**
+ * Environment contract for the API. Optional values are validated for shape
+ * only: a missing secret must degrade the related feature, never crash boot.
+ */
+export const envSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
+
+  APP_BASE_URL: z.string().optional(),
+  CORS_ORIGIN: z.string().optional(),
+
+  BETTER_AUTH_SECRET: z.string().optional(),
+  BETTER_AUTH_URL: z.string().optional(),
+
+  MONGODB_URL: z.string().optional(),
+  KB_DATABASE_URL: z.string().optional(),
+  KB_DIRECT_URL: z.string().optional(),
+
+  OPENAI_API_KEY: z.string().optional(),
+  GEMINI_API_KEY: z.string().optional(),
+  LLM_PROVIDER: z.string().default('openai'),
+  LLM_MODEL: z.string().optional(),
+  LLM_TEMPERATURE: z.coerce.number().min(0).max(2).default(0),
+  LLM_FALLBACK_PROVIDER: z.string().default('gemini'),
+  EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
+
+  HOTEL_CONFIG_ENCRYPTION_KEY: z.string().optional(),
+
+  SENTRY_DSN: z.string().optional(),
+  SENTRY_ENVIRONMENT: z.string().optional(),
+  SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
+
+  LANGFUSE_PUBLIC_KEY: z.string().optional(),
+  LANGFUSE_SECRET_KEY: z.string().optional(),
+  LANGFUSE_BASE_URL: z.string().optional(),
+});
+
+export type Env = z.infer<typeof envSchema>;
+
+/** Treat an empty string from `.env` as "not set". */
+export function clean(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}

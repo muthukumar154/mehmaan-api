@@ -1,0 +1,157 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { clean, envSchema, type Env } from './env.schema';
+
+const DEV_MONGO_URL = 'mongodb://127.0.0.1:27017/mehmaan';
+const DEV_KB_URL = 'postgresql://postgres:postgres@127.0.0.1:5432/mehmaan';
+const DEV_AUTH_SECRET = 'dev-insecure-secret-change-me';
+
+@Injectable()
+export class ConfigService {
+  private readonly logger = new Logger(ConfigService.name);
+  readonly env: Env;
+
+  constructor() {
+    const parsed = envSchema.safeParse(process.env);
+    if (!parsed.success) {
+      throw new Error(`Invalid environment: ${parsed.error.message}`);
+    }
+    this.env = parsed.data;
+    this.assertProductionConfig();
+  }
+
+  get isProduction(): boolean {
+    return this.env.NODE_ENV === 'production';
+  }
+
+  get port(): number {
+    return this.env.PORT;
+  }
+
+  get appBaseUrl(): string {
+    return clean(this.env.APP_BASE_URL) ?? `http://localhost:${this.port}`;
+  }
+
+  get corsOrigins(): string[] {
+    return (clean(this.env.CORS_ORIGIN) ?? '')
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter(Boolean);
+  }
+
+  // ── Mongo ──────────────────────────────────────────────────────────
+  /** URL used by the Prisma client. Falls back to a local placeholder so the
+   *  app can boot (and typecheck) before credentials exist. */
+  get mongoUrl(): string {
+    return clean(this.env.MONGODB_URL) ?? DEV_MONGO_URL;
+  }
+
+  get isMongoConfigured(): boolean {
+    return Boolean(clean(this.env.MONGODB_URL));
+  }
+
+  // ── Supabase / KB ──────────────────────────────────────────────────
+  get kbUrl(): string {
+    return clean(this.env.KB_DATABASE_URL) ?? DEV_KB_URL;
+  }
+
+  get kbDirectUrl(): string {
+    return clean(this.env.KB_DIRECT_URL) ?? this.kbUrl;
+  }
+
+  get isKbConfigured(): boolean {
+    return Boolean(clean(this.env.KB_DATABASE_URL));
+  }
+
+  // ── Auth ───────────────────────────────────────────────────────────
+  get authSecret(): string {
+    const secret = clean(this.env.BETTER_AUTH_SECRET);
+    if (!secret && this.isProduction) {
+      throw new Error('BETTER_AUTH_SECRET is required in production.');
+    }
+    return secret ?? DEV_AUTH_SECRET;
+  }
+
+  get authUrl(): string {
+    return clean(this.env.BETTER_AUTH_URL) ?? this.appBaseUrl;
+  }
+
+  // ── Models ─────────────────────────────────────────────────────────
+  get llmProvider(): string {
+    return this.env.LLM_PROVIDER;
+  }
+
+  get llmModel(): string | undefined {
+    return clean(this.env.LLM_MODEL);
+  }
+
+  get llmTemperature(): number {
+    return this.env.LLM_TEMPERATURE;
+  }
+
+  get llmFallbackProvider(): string {
+    return this.env.LLM_FALLBACK_PROVIDER;
+  }
+
+  get embeddingModel(): string {
+    return this.env.EMBEDDING_MODEL;
+  }
+
+  get openAiApiKey(): string | undefined {
+    return clean(this.env.OPENAI_API_KEY);
+  }
+
+  get geminiApiKey(): string | undefined {
+    return clean(this.env.GEMINI_API_KEY);
+  }
+
+  // ── Secrets ────────────────────────────────────────────────────────
+  get hotelConfigEncryptionKey(): string | undefined {
+    return clean(this.env.HOTEL_CONFIG_ENCRYPTION_KEY);
+  }
+
+  // ── Observability ──────────────────────────────────────────────────
+  get sentryDsn(): string | undefined {
+    return clean(this.env.SENTRY_DSN);
+  }
+
+  get sentryEnvironment(): string {
+    return clean(this.env.SENTRY_ENVIRONMENT) ?? this.env.NODE_ENV;
+  }
+
+  get sentryTracesSampleRate(): number {
+    return this.env.SENTRY_TRACES_SAMPLE_RATE;
+  }
+
+  get langfusePublicKey(): string | undefined {
+    return clean(this.env.LANGFUSE_PUBLIC_KEY);
+  }
+
+  get langfuseSecretKey(): string | undefined {
+    return clean(this.env.LANGFUSE_SECRET_KEY);
+  }
+
+  get langfuseBaseUrl(): string | undefined {
+    return clean(this.env.LANGFUSE_BASE_URL);
+  }
+
+  private assertProductionConfig(): void {
+    if (!this.isProduction) {
+      if (!clean(this.env.MONGODB_URL)) {
+        this.logger.warn('MONGODB_URL is not set — using a local placeholder URL.');
+      }
+      if (!clean(this.env.KB_DATABASE_URL)) {
+        this.logger.warn('KB_DATABASE_URL is not set — using a local placeholder URL.');
+      }
+      if (!clean(this.env.BETTER_AUTH_SECRET)) {
+        this.logger.warn('BETTER_AUTH_SECRET is not set — using an insecure dev secret.');
+      }
+      return;
+    }
+
+    const required = ['MONGODB_URL', 'KB_DATABASE_URL', 'BETTER_AUTH_SECRET'] as const;
+    const missing = required.filter((key) => !clean(process.env[key]));
+    if (missing.length) {
+      throw new Error(`Missing required production env: ${missing.join(', ')}`);
+    }
+  }
+}
