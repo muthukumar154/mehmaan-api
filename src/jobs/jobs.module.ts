@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { JobDispatcherRegistry } from './dispatcher.registry';
+import { JobsController } from './jobs.controller';
 import { JOB_DISPATCHER, JobWorker } from './worker';
 
 /**
@@ -8,6 +9,7 @@ import { JOB_DISPATCHER, JobWorker } from './worker';
  */
 @Global()
 @Module({
+  controllers: [JobsController],
   providers: [
     JobDispatcherRegistry,
     {

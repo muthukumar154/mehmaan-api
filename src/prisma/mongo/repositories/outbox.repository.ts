@@ -131,6 +131,86 @@ export class OutboxJobRepository {
     });
   }
 
+  findById(id: string): Promise<OutboxJob | null> {
+    return this.client.outboxJob.findUnique({ where: { id } });
+  }
+
+  /** Newest first, for the platform-admin job console. */
+  async list(
+    params: { status?: string; type?: string; take?: number; skip?: number } = {},
+  ): Promise<{ jobs: OutboxJob[]; total: number }> {
+    const where: Prisma.OutboxJobWhereInput = {
+      ...(params.status ? { status: params.status } : {}),
+      ...(params.type ? { type: params.type } : {}),
+    };
+
+    const [jobs, total] = await Promise.all([
+      this.client.outboxJob.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: params.skip ?? 0,
+        take: params.take ?? 50,
+      }),
+      this.client.outboxJob.count({ where }),
+    ]);
+
+    return { jobs, total };
+  }
+
+  /**
+   * Cheap enough for the health check at pilot volume: four indexed counts and
+   * two single-row reads, run in parallel.
+   */
+  async stats(): Promise<{
+    pending: number;
+    running: number;
+    failed: number;
+    nextPendingAt: Date | null;
+    lastCompletedAt: Date | null;
+  }> {
+    const [pending, running, failed, next, last] = await Promise.all([
+      this.client.outboxJob.count({ where: { status: 'pending' } }),
+      this.client.outboxJob.count({ where: { status: 'running' } }),
+      this.client.outboxJob.count({ where: { status: 'failed' } }),
+      this.client.outboxJob.findFirst({
+        where: { status: 'pending' },
+        orderBy: { nextAttemptAt: 'asc' },
+        select: { nextAttemptAt: true },
+      }),
+      this.client.outboxJob.findFirst({
+        where: { status: 'done' },
+        orderBy: { updatedAt: 'desc' },
+        select: { updatedAt: true },
+      }),
+    ]);
+
+    return {
+      pending,
+      running,
+      failed,
+      nextPendingAt: next?.nextAttemptAt ?? null,
+      lastCompletedAt: last?.updatedAt ?? null,
+    };
+  }
+
+  /**
+   * Puts an exhausted job back in the queue. Only `failed` is accepted: a
+   * pending or running job is already owned by a worker.
+   */
+  async retry(id: string): Promise<boolean> {
+    const result = await this.client.outboxJob.updateMany({
+      where: { id, status: 'failed' },
+      data: {
+        status: 'pending',
+        attempts: 0,
+        nextAttemptAt: new Date(),
+        leaseUntil: null,
+        lastError: null,
+      },
+    });
+    return result.count === 1;
+  }
+
   async claim(id: string, leaseUntil: Date): Promise<boolean> {
     const result = await this.client.outboxJob.updateMany({
       where: { id, status: 'pending' },

@@ -51,6 +51,13 @@ export class WebhookEventRepository {
     });
   }
 
+  /** A webhook for a number id no hotel owns is dropped; make the rate visible. */
+  countUnroutableSince(since: Date): Promise<number> {
+    return this.client.webhookEvent.count({
+      where: { status: 'unroutable', receivedAt: { gte: since } },
+    });
+  }
+
   /** The job worker knows Meta's id, not our row id. */
   async markProcessedByEventId(provider: string, eventId: string, error?: string): Promise<void> {
     await this.client.webhookEvent.updateMany({

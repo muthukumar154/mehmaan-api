@@ -3,6 +3,7 @@ import { cryptoCase } from './cases/crypto';
 import { fusionCase } from './cases/fusion';
 import { kbRetrievalCase } from './cases/kb-retrieval';
 import { kbSqlCase } from './cases/kb-sql';
+import { operationsCase } from './cases/operations';
 import { policyCase } from './cases/policy';
 import { promptCase } from './cases/prompt';
 import { replyFlowCase } from './cases/reply-flow';
@@ -25,6 +26,7 @@ const CASES: EvalCase[] = [
   chunkingCase,
   fusionCase,
   kbRetrievalCase,
+  operationsCase,
   promptCase,
   structuredCase,
   replyFlowCase,
