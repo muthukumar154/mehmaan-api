@@ -223,7 +223,6 @@ type ConversationContact {
 type ConversationHandoff {
   requestedAt DateTime?
   reason      String?
-  assignedTo  String?
 }
 
 type ConversationStay {
@@ -258,6 +257,11 @@ model Conversation {
   botPaused          Boolean   @default(false)
   serviceWindowEndsAt DateTime?
 
+  // Staff ownership. Independent of `handoff`: assigning a conversation says
+  // who is dealing with it, while a handoff says the bot has stopped.
+  assignedTo String?
+  assignedAt DateTime?
+
   leadId    String?
   inquiryId String?
 
@@ -265,14 +269,18 @@ model Conversation {
   messages     ConversationMessage[]
   messageCount Int                  @default(0)
 
-  lastMessageAt DateTime?
-  lastInboundAt DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  // Denormalised so the inbox list does not need one query per conversation.
+  lastMessageAt   DateTime?
+  lastInboundAt   DateTime?
+  lastMessageText String?
+  lastMessageRole String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@unique([hotelId, channel, channelUserId])
   @@index([hotelId, status])
   @@index([hotelId, lastMessageAt])
+  @@index([hotelId, assignedTo])
   @@map("conversations")
 }
 

@@ -17,6 +17,7 @@ import type { Actor } from '../auth/policy';
 import { AuditLogRepository } from '../prisma/mongo/repositories/ops.repository';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
+import { MemberRepository } from '../prisma/mongo/repositories/organization.repository';
 import { WhatsAppOutboundService } from '../whatsapp/outbound.service';
 
 /**
@@ -33,8 +34,16 @@ const replySchema = z.object({
 
 const listQuerySchema = z.object({
   status: z.string().trim().min(1).optional(),
+  // A user id, or the keywords `me` and `unassigned`.
+  assignedTo: z.string().trim().min(1).optional(),
+  q: z.string().trim().min(1).max(120).optional(),
   take: z.coerce.number().int().min(1).max(100).optional(),
   skip: z.coerce.number().int().min(0).optional(),
+});
+
+const assignSchema = z.object({
+  // `me` is resolved to the caller; null releases the conversation.
+  userId: z.string().trim().min(1).nullable(),
 });
 
 @Controller('api/hotels/:slug/conversations')
@@ -42,6 +51,7 @@ export class ConversationsController {
   constructor(
     private readonly conversations: ConversationRepository,
     private readonly messages: MessageRepository,
+    private readonly members: MemberRepository,
     private readonly outbound: WhatsAppOutboundService,
     private readonly audit: AuditLogRepository,
   ) {}
@@ -49,12 +59,30 @@ export class ConversationsController {
   @Get()
   @RequirePermission('conversation:read')
   @HotelScoped()
-  async list(@CurrentHotel() hotel: Hotel, @Query() query: Record<string, unknown>) {
+  async list(
+    @CurrentHotel() hotel: Hotel,
+    @CurrentActor() actor: Actor,
+    @Query() query: Record<string, unknown>,
+  ) {
     const parsed = listQuerySchema.safeParse(query);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message);
 
-    const conversations = await this.conversations.listForHotel(hotel.id, parsed.data);
-    return { conversations: conversations.map(toSummary) };
+    const assignedTo =
+      parsed.data.assignedTo === 'me'
+        ? actor.userId
+        : parsed.data.assignedTo === 'unassigned'
+          ? null
+          : parsed.data.assignedTo;
+
+    const { conversations, total } = await this.conversations.listForHotel(hotel.id, {
+      status: parsed.data.status,
+      assignedTo,
+      q: parsed.data.q,
+      take: parsed.data.take,
+      skip: parsed.data.skip,
+    });
+
+    return { conversations: conversations.map(toSummary), total };
   }
 
   @Get(':id')
@@ -74,6 +102,47 @@ export class ConversationsController {
         messages: [...messages].reverse().map(toMessage),
       },
     };
+  }
+
+  @Post(':id/assign')
+  @RequirePermission('conversation:reply')
+  @HotelScoped()
+  async assign(
+    @CurrentHotel() hotel: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = assignSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.issues[0]?.message ?? 'A userId is required.');
+    }
+
+    const conversation = await this.findConversation(hotel, id);
+    const requested = parsed.data.userId === 'me' ? actor.userId : parsed.data.userId;
+
+    if (requested) {
+      const members = await this.members.listByOrg(hotel.organizationId);
+      if (!members.some((member) => member.userId === requested)) {
+        throw new BadRequestException({
+          code: 'not_a_member',
+          message: 'That user is not a member of this hotel.',
+        });
+      }
+    }
+
+    const assignment = await this.conversations.assign(conversation.id, requested);
+
+    await this.audit.record({
+      hotelId: hotel.id,
+      actorUserId: actor.userId,
+      action: 'conversation.assign',
+      targetType: 'conversation',
+      targetId: conversation.id,
+      metadata: { assignedTo: assignment.assignedTo },
+    });
+
+    return assignment;
   }
 
   @Post(':id/reply')
@@ -116,10 +185,8 @@ export class ConversationsController {
     // A staff reply takes over the conversation: the bot stays silent until it
     // is resolved, so guest and staff never talk over each other.
     await this.conversations.setBotPaused(conversation.id, true);
-    await this.conversations.setHandoff(conversation.id, {
-      reason: 'staff_reply',
-      assignedTo: actor.userId,
-    });
+    await this.conversations.setHandoff(conversation.id, { reason: 'staff_reply' });
+    await this.conversations.assign(conversation.id, actor.userId);
 
     await this.audit.record({
       hotelId: hotel.id,
@@ -175,9 +242,13 @@ function toSummary(conversation: Conversation) {
     status: conversation.status,
     botPaused: conversation.botPaused,
     handoff: conversation.handoff,
+    assignedTo: conversation.assignedTo,
+    assignedAt: conversation.assignedAt,
     leadId: conversation.leadId,
     messageCount: conversation.messageCount,
     lastMessageAt: conversation.lastMessageAt,
+    lastMessageText: conversation.lastMessageText,
+    lastMessageRole: conversation.lastMessageRole,
     lastInboundAt: conversation.lastInboundAt,
     serviceWindowEndsAt: conversation.serviceWindowEndsAt,
     createdAt: conversation.createdAt,

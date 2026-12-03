@@ -121,6 +121,8 @@ export class ConversationRepository {
         messages: { set: inline.map(toPrismaMessage) },
         messageCount: { increment: 1 },
         lastMessageAt: message.createdAt,
+        lastMessageText: previewOf(message),
+        lastMessageRole: message.role,
         ...(message.direction === 'inbound' ? { lastInboundAt: message.createdAt } : {}),
       },
     });
@@ -140,10 +142,7 @@ export class ConversationRepository {
     await this.client.conversation.update({ where: { id }, data: { botPaused } });
   }
 
-  async setHandoff(
-    id: string,
-    handoff: { reason?: string | null; assignedTo?: string | null },
-  ): Promise<void> {
+  async setHandoff(id: string, handoff: { reason?: string | null }): Promise<void> {
     await this.client.conversation.update({
       where: { id },
       data: {
@@ -151,10 +150,26 @@ export class ConversationRepository {
         handoff: {
           requestedAt: new Date(),
           reason: handoff.reason ?? null,
-          assignedTo: handoff.assignedTo ?? null,
         },
       },
     });
+  }
+
+  /**
+   * Staff ownership, independent of the bot being paused. An unassigned
+   * conversation is stored as null, not an empty string, so the inbox can
+   * filter for `assignedTo: null`.
+   */
+  async assign(
+    id: string,
+    userId: string | null,
+  ): Promise<{ assignedTo: string | null; assignedAt: Date | null }> {
+    const assignedAt = userId ? new Date() : null;
+    await this.client.conversation.update({
+      where: { id },
+      data: { assignedTo: userId, assignedAt },
+    });
+    return { assignedTo: userId, assignedAt };
   }
 
   async clearHandoff(id: string): Promise<void> {
@@ -165,22 +180,111 @@ export class ConversationRepository {
         // Resolving a handoff returns the conversation to the bot; otherwise a
         // conversation would stay paused forever after one staff reply.
         botPaused: false,
-        handoff: { requestedAt: null, reason: null, assignedTo: null },
+        assignedTo: null,
+        assignedAt: null,
+        handoff: { requestedAt: null, reason: null },
       },
     });
   }
 
-  listForHotel(
+  /**
+   * Newest-first inbox page.
+   *
+   * Search runs as a raw regex over the guest's name and number: Prisma's
+   * nested `is` filter compiles to `$expr` on this connector and silently
+   * matches nothing. The matching ids are then fed back into the typed query,
+   * so callers still get `Conversation` objects and pagination stays correct.
+   */
+  async listForHotel(
     hotelId: string,
-    params: { status?: string; take?: number; skip?: number } = {},
-  ): Promise<Conversation[]> {
-    return this.client.conversation.findMany({
-      where: { hotelId, ...(params.status ? { status: params.status } : {}) },
-      orderBy: { lastMessageAt: 'desc' },
-      skip: params.skip ?? 0,
-      take: params.take ?? 50,
-    });
+    params: {
+      status?: string;
+      /** A user id, or null for unassigned. Omit for both. */
+      assignedTo?: string | null;
+      q?: string;
+      take?: number;
+      skip?: number;
+    } = {},
+  ): Promise<{ conversations: Conversation[]; total: number }> {
+    // Prisma's `assignedTo: null` compiles to `$expr`, which does not match a
+    // missing field on this connector. Raw filters also cover the name/number
+    // regex, so both paths share one id lookup.
+    const needsRaw = Boolean(params.q) || params.assignedTo === null;
+    const matchedIds = needsRaw
+      ? await this.searchIds(hotelId, params.q, params.assignedTo === null)
+      : null;
+    if (matchedIds && matchedIds.length === 0) return { conversations: [], total: 0 };
+
+    const where: Prisma.ConversationWhereInput = {
+      hotelId,
+      ...(params.status ? { status: params.status } : {}),
+      ...(typeof params.assignedTo === 'string' ? { assignedTo: params.assignedTo } : {}),
+      ...(matchedIds ? { id: { in: matchedIds } } : {}),
+    };
+
+    const [conversations, total] = await Promise.all([
+      this.client.conversation.findMany({
+        where,
+        orderBy: [{ lastMessageAt: 'desc' }, { createdAt: 'desc' }],
+        skip: params.skip ?? 0,
+        take: params.take ?? 50,
+      }),
+      this.client.conversation.count({ where }),
+    ]);
+
+    return { conversations, total };
   }
+
+  private async searchIds(
+    hotelId: string,
+    q: string | undefined,
+    unassigned: boolean,
+  ): Promise<string[]> {
+    const conditions: Array<Record<string, unknown>> = [];
+
+    if (q) {
+      const terms = [escapeRegex(q)];
+      // "98765 43210" should still find 9876543210.
+      const digits = q.replace(/\D/g, '');
+      if (digits.length >= 3 && digits !== q) terms.push(digits);
+
+      conditions.push({
+        $or: terms.flatMap((term) => [
+          { channelUserId: { $regex: term, $options: 'i' } },
+          { 'contact.name': { $regex: term, $options: 'i' } },
+        ]),
+      });
+    }
+
+    // In a raw filter, Mongo's `{ field: null }` matches both null and missing,
+    // which is exactly "unassigned" for conversations created before this field.
+    if (unassigned) conditions.push({ assignedTo: null });
+
+    const filter =
+      conditions.length === 1 ? { hotelId, ...conditions[0] } : { hotelId, $and: conditions };
+
+    const documents = await this.client.conversation.findRaw({
+      filter: filter as Prisma.InputJsonValue,
+      options: { projection: { _id: 1 }, limit: 500 },
+    });
+
+    return (documents as unknown as Array<{ _id?: unknown }>)
+      .map((document) => document._id)
+      .filter((id): id is string => typeof id === 'string');
+  }
+}
+
+/** The inbox preview is a hint, not the message: keep it short. */
+function previewOf(message: InlineMessage): string | null {
+  const text = message.text?.trim();
+  if (text) return text.slice(0, 160);
+  if (message.type === 'media') return '[media]';
+  if (message.type === 'unsupported') return '[unsupported message]';
+  return null;
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function isUniqueViolation(error: unknown): boolean {

@@ -16,7 +16,10 @@ import { ConversationRepository } from '../../../src/prisma/mongo/repositories/c
 import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.repository';
 import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
-import { OrganizationRepository } from '../../../src/prisma/mongo/repositories/organization.repository';
+import {
+  OrganizationRepository,
+  MemberRepository,
+} from '../../../src/prisma/mongo/repositories/organization.repository';
 import {
   AuditLogRepository,
   KnowledgeGapRepository,
@@ -172,7 +175,13 @@ export const whatsappFlowCase = {
       outbound,
       turns,
     );
-    const controller = new ConversationsController(conversations, messages, outbound, audit);
+    const controller = new ConversationsController(
+      conversations,
+      messages,
+      new MemberRepository(),
+      outbound,
+      audit,
+    );
 
     const stamp = Date.now();
     const slug = `wa-eval-${stamp}`;
@@ -361,7 +370,8 @@ export const whatsappFlowCase = {
       const takenOver = await conversations.findById(conversation.id);
       assertEqual(takenOver?.botPaused, true, 'staff reply pauses the bot');
       assertEqual(takenOver?.status, 'waiting_human', 'conversation waits for staff');
-      assertEqual(takenOver?.handoff?.assignedTo, actor.userId, 'handoff assigned to staff');
+      assertEqual(takenOver?.handoff?.reason, 'staff_reply', 'handoff reason recorded');
+      assertEqual(takenOver?.assignedTo, actor.userId, 'conversation assigned to staff');
 
       await deliverAll();
       assert(
