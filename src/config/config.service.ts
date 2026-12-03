@@ -113,6 +113,28 @@ export class ConfigService {
     return clean(this.env.HOTEL_CONFIG_ENCRYPTION_KEY);
   }
 
+  // ── WhatsApp ───────────────────────────────────────────────────────
+  get whatsappAppSecret(): string | undefined {
+    return clean(this.env.WHATSAPP_APP_SECRET);
+  }
+
+  get whatsappVerifyToken(): string | undefined {
+    return clean(this.env.WHATSAPP_VERIFY_TOKEN);
+  }
+
+  get whatsappApiVersion(): string {
+    return this.env.WHATSAPP_API_VERSION;
+  }
+
+  get whatsappGraphBase(): string {
+    return this.env.WHATSAPP_GRAPH_BASE.replace(/\/+$/, '');
+  }
+
+  /** Signature verification and the GET handshake both need these. */
+  get isWhatsAppConfigured(): boolean {
+    return Boolean(this.whatsappAppSecret && this.whatsappVerifyToken);
+  }
+
   // ── Observability ──────────────────────────────────────────────────
   get sentryDsn(): string | undefined {
     return clean(this.env.SENTRY_DSN);

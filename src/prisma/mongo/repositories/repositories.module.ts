@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ConversationRepository } from './conversation.repository';
 import { HotelRepository } from './hotel.repository';
+import { HotelSecretRepository } from './hotel-secret.repository';
 import { LeadRepository } from './lead.repository';
 import { MessageRepository } from './message.repository';
 import { InquiryRepository } from './inquiry.repository';
@@ -14,6 +15,7 @@ import { EmailOutboxRepository, OutboxJobRepository } from './outbox.repository'
 
 const REPOSITORIES = [
   HotelRepository,
+  HotelSecretRepository,
   OrganizationRepository,
   MemberRepository,
   ConversationRepository,

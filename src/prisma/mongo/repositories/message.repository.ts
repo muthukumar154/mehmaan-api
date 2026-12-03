@@ -21,6 +21,27 @@ export class MessageRepository {
     });
   }
 
+  findById(id: string): Promise<Message | null> {
+    return this.client.message.findUnique({ where: { id } });
+  }
+
+  /**
+   * The reply produced for an inbound message, if any. Used to make a retried
+   * inbound job idempotent: the message is already stored, but the answer may
+   * or may not have been generated.
+   */
+  findAgentReplyAfter(conversationId: string, since: Date): Promise<Message | null> {
+    return this.client.message.findFirst({
+      where: {
+        conversationId,
+        role: 'agent',
+        direction: 'outbound',
+        createdAt: { gte: since },
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+  }
+
   createMany(messages: MessageCreateInput[]): Promise<number> {
     if (!messages.length) return Promise.resolve(0);
     return this.client.message
@@ -67,6 +88,54 @@ export class MessageRepository {
         ...(role ? { role } : {}),
       },
       orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  /**
+   * Merges delivery metadata into the stored payload without losing the
+   * decision fields (intent, confidence, sources) that share the object.
+   */
+  async mergeDelivery(id: string, delivery: Record<string, unknown>): Promise<void> {
+    const message = await this.client.message.findUnique({ where: { id } });
+    if (!message) return;
+
+    const existing =
+      message.payload && typeof message.payload === 'object' && !Array.isArray(message.payload)
+        ? (message.payload as Record<string, unknown>)
+        : {};
+
+    await this.client.message.update({
+      where: { id },
+      data: { payload: { ...existing, delivery } as Prisma.InputJsonValue },
+    });
+  }
+
+  /**
+   * Records a successful send. The provider id is the key Meta later quotes in
+   * delivery callbacks, so it must be persisted immediately.
+   */
+  async markSent(id: string, waMessageId: string | null): Promise<void> {
+    const message = await this.client.message.findUnique({ where: { id } });
+    if (!message) return;
+
+    const existing =
+      message.payload && typeof message.payload === 'object' && !Array.isArray(message.payload)
+        ? (message.payload as Record<string, unknown>)
+        : {};
+
+    await this.client.message.update({
+      where: { id },
+      data: {
+        ...(waMessageId ? { waMessageId } : {}),
+        payload: {
+          ...existing,
+          delivery: {
+            status: 'sent',
+            at: new Date().toISOString(),
+            providerMessageId: waMessageId,
+          },
+        },
+      },
     });
   }
 }

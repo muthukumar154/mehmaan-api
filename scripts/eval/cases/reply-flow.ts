@@ -13,6 +13,7 @@ import { MessageRepository } from '../../../src/prisma/mongo/repositories/messag
 import { OrganizationRepository } from '../../../src/prisma/mongo/repositories/organization.repository';
 import { mongoClient } from '../../../src/prisma/mongo.client';
 import { ReplyService } from '../../../src/agent/reply.service';
+import { ConversationTurnService } from '../../../src/conversation/turn.service';
 import { assert, assertEqual } from '../assert';
 
 /**
@@ -93,7 +94,12 @@ export const replyFlowCase = {
     const organizations = new OrganizationRepository();
     const conversations = new ConversationRepository();
     const messages = new MessageRepository();
-    const replies = new ReplyService(hotels, conversations, messages, retrieval, models);
+    const replies = new ReplyService(
+      hotels,
+      conversations,
+      messages,
+      new ConversationTurnService(conversations, messages, retrieval, models),
+    );
 
     const stamp = Date.now();
     const slug = `reply-eval-${stamp}`;

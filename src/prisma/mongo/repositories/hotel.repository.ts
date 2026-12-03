@@ -10,6 +10,31 @@ export class HotelRepository {
     return this.client.hotel.findUnique({ where: { slug } });
   }
 
+  /**
+   * Inbound WhatsApp routing: Meta sends the receiving number's id, not ours.
+   *
+   * Prisma's nested composite filter (`channel: { is: ... }`) compiles to an
+   * `$expr` that does not match on Atlas, so this uses a raw dot-path filter and
+   * then re-reads the document through the typed client. The index on
+   * `channel.whatsappPhoneNumberId` is created by `scripts/db/mongo-indexes.ts`.
+   */
+  async findByWhatsappPhoneNumberId(phoneNumberId: string): Promise<Hotel | null> {
+    const result = (await this.client.$runCommandRaw({
+      find: 'hotels',
+      filter: { 'channel.whatsappPhoneNumberId': phoneNumberId },
+      projection: { _id: 1 },
+      limit: 1,
+    })) as { cursor?: { firstBatch?: Array<{ _id?: unknown }> } };
+
+    const id = result.cursor?.firstBatch?.[0]?._id;
+    if (typeof id !== 'string') return null;
+
+    // Status is checked after the typed read: Mongo documents written before a
+    // default existed have no `status` field, so a raw filter would miss them.
+    const hotel = await this.findById(id);
+    return hotel && hotel.status === 'active' ? hotel : null;
+  }
+
   findById(id: string): Promise<Hotel | null> {
     return this.client.hotel.findUnique({ where: { id } });
   }

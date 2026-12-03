@@ -1,0 +1,203 @@
+/**
+ * WhatsApp Cloud API webhook payload → a small, channel-specific shape.
+ *
+ * Pure and dependency-free: no database, no network, no logging. Meta changes
+ * payload details quietly, so this must never throw on an unexpected shape — an
+ * unrecognised message is counted and skipped, and the webhook still acks.
+ */
+
+export type InboundKind = 'text' | 'media' | 'unsupported';
+
+export interface InboundMessage {
+  phoneNumberId: string;
+  /** Guest WhatsApp id: digits only, country code included. */
+  waId: string;
+  waMessageId: string;
+  receivedAt: Date;
+  kind: InboundKind;
+  /** Text to answer. Null for media, so the caller sends the polite line. */
+  text: string | null;
+  mediaType: string | null;
+  mediaId: string | null;
+  contactName: string | null;
+  /** Original Meta type, kept for support and future handling. */
+  rawType: string;
+}
+
+export interface InboundStatus {
+  waMessageId: string;
+  status: string;
+  recipientId: string;
+  timestamp: Date;
+  /** Receiving number, used to attribute the status to a hotel. */
+  phoneNumberId: string;
+  errorCode: number | null;
+  errorTitle: string | null;
+}
+
+export interface ParsedWebhook {
+  wabaId: string | null;
+  messages: InboundMessage[];
+  statuses: InboundStatus[];
+  /** Entries we understood but do not act on (reactions, system events, ...). */
+  ignored: number;
+}
+
+export const WHATSAPP_OBJECT = 'whatsapp_business_account';
+
+/** Message types we turn into text. Everything else is media or unsupported. */
+const MEDIA_TYPES = new Set(['image', 'audio', 'video', 'document', 'sticker']);
+
+export function parseWhatsappWebhook(payload: unknown): ParsedWebhook {
+  const result: ParsedWebhook = { wabaId: null, messages: [], statuses: [], ignored: 0 };
+
+  const root = asRecord(payload);
+  if (!root || root.object !== WHATSAPP_OBJECT) return result;
+
+  for (const entry of asArray(root.entry)) {
+    const entryRecord = asRecord(entry);
+    if (!entryRecord) continue;
+    result.wabaId ??= asString(entryRecord.id);
+
+    for (const change of asArray(entryRecord.changes)) {
+      const value = asRecord(asRecord(change)?.value);
+      if (!value) continue;
+
+      const metadata = asRecord(value.metadata);
+      const phoneNumberId = asString(metadata?.phone_number_id);
+      if (!phoneNumberId) continue;
+
+      const contacts = asArray(value.contacts);
+      const contactName =
+        contacts
+          .map((contact) => asString(asRecord(asRecord(contact)?.profile)?.name))
+          .find((name): name is string => Boolean(name)) ?? null;
+
+      for (const message of asArray(value.messages)) {
+        const parsed = parseMessage(asRecord(message), phoneNumberId, contactName);
+        if (parsed) result.messages.push(parsed);
+        else result.ignored += 1;
+      }
+
+      for (const status of asArray(value.statuses)) {
+        const parsed = parseStatus(asRecord(status), phoneNumberId);
+        if (parsed) result.statuses.push(parsed);
+        else result.ignored += 1;
+      }
+    }
+  }
+
+  return result;
+}
+
+function parseMessage(
+  message: Record<string, unknown> | null,
+  phoneNumberId: string,
+  contactName: string | null,
+): InboundMessage | null {
+  if (!message) return null;
+
+  const waId = asString(message.from);
+  const waMessageId = asString(message.id);
+  if (!waId || !waMessageId) return null;
+
+  const type = asString(message.type) ?? 'unknown';
+  const receivedAt = toDate(message.timestamp);
+  const base = { phoneNumberId, waId, waMessageId, receivedAt, contactName, rawType: type };
+
+  if (type === 'text') {
+    const text = asString(asRecord(message.text)?.body)?.trim();
+    return text ? { ...base, kind: 'text', text, mediaType: null, mediaId: null } : null;
+  }
+
+  // Template quick replies and interactive responses are choices, not media:
+  // the title is the guest's answer.
+  if (type === 'button') {
+    const text = asString(asRecord(message.button)?.text)?.trim();
+    return text ? { ...base, kind: 'text', text, mediaType: null, mediaId: null } : null;
+  }
+
+  if (type === 'interactive') {
+    const interactive = asRecord(message.interactive);
+    const text =
+      asString(asRecord(interactive?.button_reply)?.title) ??
+      asString(asRecord(interactive?.list_reply)?.title);
+    const trimmed = text?.trim();
+    return trimmed
+      ? { ...base, kind: 'text', text: trimmed, mediaType: null, mediaId: null }
+      : null;
+  }
+
+  if (MEDIA_TYPES.has(type)) {
+    const media = asRecord(message[type]);
+    return {
+      ...base,
+      kind: 'media',
+      text: null,
+      mediaType: type,
+      mediaId: asString(media?.id),
+    };
+  }
+
+  // Reactions, system events and delivery errors never need a guest-facing
+  // answer: drop them so nobody gets spammed for tapping an emoji.
+  if (type === 'reaction' || type === 'system' || type === 'errors') return null;
+
+  // Location, contacts and anything Meta adds later: recorded as unsupported so
+  // the caller can send one polite line instead of guessing.
+  return {
+    ...base,
+    kind: 'unsupported',
+    text: null,
+    mediaType: null,
+    mediaId: null,
+  };
+}
+
+function parseStatus(
+  status: Record<string, unknown> | null,
+  phoneNumberId: string,
+): InboundStatus | null {
+  if (!status) return null;
+
+  const waMessageId = asString(status.id);
+  const state = asString(status.status);
+  if (!waMessageId || !state) return null;
+
+  const errors = asArray(status.errors);
+  const firstError = asRecord(errors[0]);
+
+  return {
+    waMessageId,
+    status: state,
+    recipientId: asString(status.recipient_id) ?? '',
+    timestamp: toDate(status.timestamp),
+    phoneNumberId,
+    errorCode: typeof firstError?.code === 'number' ? firstError.code : null,
+    errorTitle: asString(firstError?.title),
+  };
+}
+
+// ── tolerant navigation helpers ───────────────────────────────────────
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function asArray(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
+/** Meta sends Unix seconds as a string. Anything unparseable becomes "now". */
+function toDate(value: unknown): Date {
+  const seconds =
+    typeof value === 'string' ? Number(value) : typeof value === 'number' ? value : NaN;
+  if (!Number.isFinite(seconds) || seconds <= 0) return new Date();
+  return new Date(seconds * 1_000);
+}

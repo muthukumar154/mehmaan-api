@@ -6,7 +6,8 @@ dotenv.config();
 import { mongoClient } from '../../src/prisma/mongo.client';
 
 /**
- * Creates the indexes Prisma cannot express on MongoDB: TTL expiry.
+ * Creates the indexes Prisma cannot express on MongoDB: TTL expiry and indexes
+ * on fields inside embedded documents.
  *
  * Declarative indexes live in prisma/mongo/schema.prisma and are applied by
  * `pnpm db:push:mongo`. Everything here is additive and idempotent, so it is
@@ -18,6 +19,14 @@ interface TtlIndex {
   name: string;
   field: string;
   expireAfterSeconds: number;
+}
+
+interface RawIndex {
+  collection: string;
+  name: string;
+  key: Record<string, number>;
+  /** Unique indexes are refused when duplicates already exist; keep them rare. */
+  unique?: boolean;
 }
 
 const TTL_INDEXES: TtlIndex[] = [
@@ -42,6 +51,19 @@ interface ExistingIndex {
   key?: Record<string, number>;
   expireAfterSeconds?: number;
 }
+
+/**
+ * Indexes on nested fields. Prisma's `@@index` only accepts top-level scalar
+ * fields, so an embedded path like `channel.whatsappPhoneNumberId` has to be
+ * created through the driver.
+ */
+const RAW_INDEXES: RawIndex[] = [
+  {
+    collection: 'hotels',
+    name: 'hotels_channel_whatsappPhoneNumberId_idx',
+    key: { 'channel.whatsappPhoneNumberId': 1 },
+  },
+];
 
 async function listIndexes(collection: string): Promise<ExistingIndex[]> {
   try {
@@ -104,6 +126,29 @@ async function main(): Promise<void> {
       });
       created += 1;
       console.log(`+ ${index.collection}.${index.name} (ttl ${index.expireAfterSeconds}s)`);
+    }
+
+    for (const index of RAW_INDEXES) {
+      const indexes = await listIndexes(index.collection);
+
+      if (indexes.some((existing) => existing.name === index.name)) {
+        present += 1;
+        console.log(`= ${index.collection}.${index.name} (present)`);
+        continue;
+      }
+
+      await mongoClient.$runCommandRaw({
+        createIndexes: index.collection,
+        indexes: [
+          {
+            key: index.key,
+            name: index.name,
+            ...(index.unique ? { unique: true } : {}),
+          },
+        ],
+      });
+      created += 1;
+      console.log(`+ ${index.collection}.${index.name} (raw)`);
     }
   } finally {
     await mongoClient.$disconnect();

@@ -29,6 +29,14 @@ export const envSchema = z.object({
 
   HOTEL_CONFIG_ENCRYPTION_KEY: z.string().optional(),
 
+  // WhatsApp Cloud API. The app secret signs webhooks and the verify token
+  // answers Meta's subscription handshake; both are app-wide, not per hotel.
+  // Per-hotel access tokens live encrypted in `hotel_secrets`.
+  WHATSAPP_APP_SECRET: z.string().optional(),
+  WHATSAPP_VERIFY_TOKEN: z.string().optional(),
+  WHATSAPP_API_VERSION: z.string().default('v21.0'),
+  WHATSAPP_GRAPH_BASE: z.string().default('https://graph.facebook.com'),
+
   SENTRY_DSN: z.string().optional(),
   SENTRY_ENVIRONMENT: z.string().optional(),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),

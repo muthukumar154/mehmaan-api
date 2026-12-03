@@ -8,6 +8,8 @@ import { promptCase } from './cases/prompt';
 import { replyFlowCase } from './cases/reply-flow';
 import { smokeCase } from './cases/smoke';
 import { structuredCase } from './cases/structured';
+import { whatsappFlowCase } from './cases/whatsapp-flow';
+import { whatsappWebhookCase } from './cases/whatsapp-webhook';
 
 interface EvalCase {
   name: string;
@@ -25,6 +27,8 @@ const CASES: EvalCase[] = [
   promptCase,
   structuredCase,
   replyFlowCase,
+  whatsappWebhookCase,
+  whatsappFlowCase,
 ];
 
 async function main(): Promise<void> {

@@ -160,17 +160,24 @@ export class ConversationRepository {
   async clearHandoff(id: string): Promise<void> {
     await this.client.conversation.update({
       where: { id },
-      data: { status: 'active', handoff: { requestedAt: null, reason: null, assignedTo: null } },
+      data: {
+        status: 'active',
+        // Resolving a handoff returns the conversation to the bot; otherwise a
+        // conversation would stay paused forever after one staff reply.
+        botPaused: false,
+        handoff: { requestedAt: null, reason: null, assignedTo: null },
+      },
     });
   }
 
   listForHotel(
     hotelId: string,
-    params: { status?: string; take?: number } = {},
+    params: { status?: string; take?: number; skip?: number } = {},
   ): Promise<Conversation[]> {
     return this.client.conversation.findMany({
       where: { hotelId, ...(params.status ? { status: params.status } : {}) },
       orderBy: { lastMessageAt: 'desc' },
+      skip: params.skip ?? 0,
       take: params.take ?? 50,
     });
   }

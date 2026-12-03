@@ -5,13 +5,16 @@ import { AuthModule } from './auth/auth.module';
 import { PermissionGuard } from './auth/guards/permission.guard';
 import { SessionGuard } from './auth/guards/session.guard';
 import { ConfigModule } from './config/config.module';
+import { ConversationsModule } from './conversations/conversations.module';
 import { HealthModule } from './health/health.module';
 import { HotelsModule } from './hotels/hotels.module';
+import { JobsModule } from './jobs/jobs.module';
 import { AgentModule } from './agent/agent.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
 import { ObservabilityModule } from './observability/observability.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { MongoRepositoriesModule } from './prisma/mongo/repositories/repositories.module';
+import { WhatsAppModule } from './whatsapp/whatsapp.module';
 
 @Module({
   imports: [
@@ -19,11 +22,14 @@ import { MongoRepositoriesModule } from './prisma/mongo/repositories/repositorie
     ConfigModule,
     PrismaModule,
     MongoRepositoriesModule,
+    JobsModule,
     ObservabilityModule,
     AuthModule,
     HotelsModule,
     KnowledgeModule,
     AgentModule,
+    WhatsAppModule,
+    ConversationsModule,
     HealthModule,
   ],
   providers: [

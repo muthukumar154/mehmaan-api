@@ -50,6 +50,18 @@ export class WebhookEventRepository {
       },
     });
   }
+
+  /** The job worker knows Meta's id, not our row id. */
+  async markProcessedByEventId(provider: string, eventId: string, error?: string): Promise<void> {
+    await this.client.webhookEvent.updateMany({
+      where: { provider, eventId },
+      data: {
+        status: error ? 'failed' : 'processed',
+        processedAt: new Date(),
+        error: error ? error.slice(0, 1_000) : null,
+      },
+    });
+  }
 }
 
 /**

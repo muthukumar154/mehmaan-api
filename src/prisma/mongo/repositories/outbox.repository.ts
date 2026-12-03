@@ -139,6 +139,18 @@ export class OutboxJobRepository {
     return result.count === 1;
   }
 
+  /**
+   * Returns jobs whose worker died mid-run. Without this a crash during a turn
+   * would leave the job `running` forever and the guest unanswered.
+   */
+  async releaseExpired(now: Date): Promise<number> {
+    const result = await this.client.outboxJob.updateMany({
+      where: { status: 'running', leaseUntil: { lt: now } },
+      data: { status: 'pending', leaseUntil: null },
+    });
+    return result.count;
+  }
+
   async complete(id: string): Promise<void> {
     await this.client.outboxJob.update({
       where: { id },

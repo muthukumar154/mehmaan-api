@@ -1,12 +1,11 @@
 import { Module } from '@nestjs/common';
-import { KnowledgeModule } from '../knowledge/knowledge.module';
-import { LlmModule } from '../llm/llm.module';
+import { ConversationModule } from '../conversation/conversation.module';
 import { ChatRateLimitGuard } from './chat-rate-limit.guard';
 import { ChatController } from './chat.controller';
 import { ReplyService } from './reply.service';
 
 @Module({
-  imports: [LlmModule, KnowledgeModule],
+  imports: [ConversationModule],
   controllers: [ChatController],
   providers: [ReplyService, ChatRateLimitGuard],
   exports: [ReplyService],
