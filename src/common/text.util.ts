@@ -16,3 +16,12 @@ export function normalizeQuestion(text: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+/**
+ * WhatsApp identities are digits with a country code. Meta normally sends them
+ * that way, but tolerating '+', spaces and dashes keeps a formatted number from
+ * creating a second conversation for the same guest.
+ */
+export function normalizePhone(value: string): string {
+  return value.replace(/\D/g, '');
+}

@@ -5,6 +5,7 @@ import {
   type OnApplicationBootstrap,
   type OnApplicationShutdown,
 } from '@nestjs/common';
+import type { OutboxJob } from '../generated/prisma-mongo';
 import { OutboxJobRepository } from '../prisma/mongo/repositories/outbox.repository';
 import { PermanentJobError } from './errors';
 
@@ -15,6 +16,12 @@ import { PermanentJobError } from './errors';
  * broker. Jobs are processed one at a time, oldest first: a guest's second
  * message can never overtake their first, and a slow model call cannot spawn
  * ten parallel completions for the same conversation.
+ *
+ * Jobs that share an `orderingKey` are additionally serialised. Global
+ * oldest-first is not enough on its own: if the first message's job is
+ * backing off after a model error, the second message would otherwise jump
+ * ahead, answer out of order, and leave the first turn to replay stale
+ * context. A newer job waits while an older job with the same key is pending.
  *
  * Scaling out means every process polling the shared collection, which is why
  * `claim` is an atomic state transition and every job carries an idempotency
@@ -39,6 +46,40 @@ const MAX_ATTEMPTS = 5;
 /** Delays after attempt 1, 2, 3 and 4. Attempt 5 gives up. */
 const BACKOFF_MS = [5_000, 15_000, 60_000, 300_000];
 const MAX_JOBS_PER_TICK = 25;
+/** Pending jobs read per selection; at pilot volume this is the whole queue. */
+const PENDING_FETCH_LIMIT = 100;
+
+/**
+ * Picks the jobs that may run now, respecting per-key FIFO.
+ *
+ * `pending` must be oldest-first. A job is skipped when an earlier pending job
+ * shares its ordering key — even if that earlier job is still in backoff. Jobs
+ * without a key are independent and only need to be due.
+ *
+ * Exported so the eval suite can assert the ordering rules without a worker.
+ */
+export function selectRunnableJobs(pending: OutboxJob[], now: Date, limit = 1): OutboxJob[] {
+  const blocked = new Set<string>();
+  const runnable: OutboxJob[] = [];
+
+  for (const job of pending) {
+    if (job.status !== 'pending') continue;
+
+    if (job.orderingKey) {
+      if (blocked.has(job.orderingKey)) continue;
+      // Naming the key as blocked must happen before the due check: an older
+      // job that is not due yet still owns the key.
+      blocked.add(job.orderingKey);
+    }
+
+    if (job.nextAttemptAt.getTime() > now.getTime()) continue;
+
+    runnable.push(job);
+    if (runnable.length >= limit) break;
+  }
+
+  return runnable;
+}
 
 @Injectable()
 export class JobWorker implements OnApplicationBootstrap, OnApplicationShutdown {
@@ -74,7 +115,8 @@ export class JobWorker implements OnApplicationBootstrap, OnApplicationShutdown 
       await this.jobs.releaseExpired(new Date());
 
       for (let processed = 0; processed < MAX_JOBS_PER_TICK; processed += 1) {
-        const [next] = await this.jobs.listDue(1);
+        const pending = await this.jobs.listPending(PENDING_FETCH_LIMIT);
+        const [next] = selectRunnableJobs(pending, new Date(), 1);
         if (!next) return;
         await this.runJob(next.id, next.type, next.payload, next.attempts);
       }

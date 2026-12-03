@@ -331,7 +331,12 @@ export const whatsappFlowCase = {
       await conversations.update(conversation.id, {
         serviceWindowEndsAt: new Date(Date.now() - 60_000),
       });
-      const lateMessageId = await outbound.queue(hotel.id, conversation.id, 'Are you still there?');
+      const lateReply = await outbound.queue({
+        hotelId: hotel.id,
+        conversationId: conversation.id,
+        text: 'Are you still there?',
+      });
+      const lateMessageId = lateReply.messageId;
       assertEqual(lateMessageId.length > 0, true, 'late reply stored before the window check');
 
       let windowError: unknown;

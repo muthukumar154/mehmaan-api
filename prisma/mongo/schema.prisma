@@ -449,10 +449,16 @@ model OutboxJob {
   leaseUntil     DateTime?
   lastError      String?
   idempotencyKey String    @unique
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+
+  // FIFO scope. Jobs sharing a key run in creation order, so a guest's second
+  // message can never overtake their first when the first is backing off.
+  orderingKey String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([status, nextAttemptAt])
+  @@index([status, orderingKey, createdAt])
   @@map("outbox_jobs")
 }
 

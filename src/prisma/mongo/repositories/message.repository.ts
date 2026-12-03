@@ -104,6 +104,11 @@ export class MessageRepository {
         ? (message.payload as Record<string, unknown>)
         : {};
 
+    // Meta callbacks can arrive out of order (or be retried). Never regress
+    // delivered → sent, and never hide a failure behind a later success.
+    const current = (existing.delivery as { status?: unknown } | undefined)?.status;
+    if (!deliveryAdvances(current, delivery.status)) return;
+
     await this.client.message.update({
       where: { id },
       data: { payload: { ...existing, delivery } as Prisma.InputJsonValue },
@@ -123,19 +128,44 @@ export class MessageRepository {
         ? (message.payload as Record<string, unknown>)
         : {};
 
+    // A status callback can beat the send job's own bookkeeping. Never regress
+    // delivered/read back to sent.
+    const current = (existing.delivery as { status?: unknown } | undefined)?.status;
+    const keepDelivery = !deliveryAdvances(current, 'sent');
+
     await this.client.message.update({
       where: { id },
       data: {
         ...(waMessageId ? { waMessageId } : {}),
         payload: {
           ...existing,
-          delivery: {
-            status: 'sent',
-            at: new Date().toISOString(),
-            providerMessageId: waMessageId,
-          },
+          ...(keepDelivery
+            ? {}
+            : {
+                delivery: {
+                  status: 'sent',
+                  at: new Date().toISOString(),
+                  providerMessageId: waMessageId,
+                },
+              }),
         },
       },
     });
   }
+}
+
+const DELIVERY_RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
+
+/**
+ * A delivery callback may only move a message forward. Equal replays are
+ * ignored, `failed` is terminal, and read never falls back to delivered.
+ */
+function deliveryAdvances(current: unknown, next: unknown): boolean {
+  if (typeof next !== 'string' || !next) return false;
+  if (next === 'failed') return current !== 'failed';
+  if (current === 'failed') return false;
+
+  const nextRank = DELIVERY_RANK[next] ?? 0;
+  const currentRank = typeof current === 'string' ? (DELIVERY_RANK[current] ?? 0) : 0;
+  return nextRank > currentRank;
 }

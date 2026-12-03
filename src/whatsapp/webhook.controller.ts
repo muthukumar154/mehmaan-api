@@ -19,6 +19,7 @@ import { WebhookEventRepository } from '../prisma/mongo/repositories/ops.reposit
 import {
   WHATSAPP_INBOUND_JOB,
   WHATSAPP_STATUS_JOB,
+  inboundOrderingKey,
   toInboundJobPayload,
   toStatusJobPayload,
   whatsappStatusEventId,
@@ -120,6 +121,7 @@ export class WhatsAppWebhookController {
         type: WHATSAPP_INBOUND_JOB,
         payload: toInboundJobPayload(hotel.id, message),
         idempotencyKey: `${WHATSAPP_INBOUND_JOB}:${message.waMessageId}`,
+        orderingKey: inboundOrderingKey(hotel.id, message.waId),
       });
       queued += 1;
     }

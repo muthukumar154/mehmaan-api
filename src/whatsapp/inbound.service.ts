@@ -127,12 +127,20 @@ export class WhatsAppInboundService {
 
     if (payload.kind === 'text' && payload.text && isOptOut(payload.text)) {
       await this.conversations.update(conversation.id, { status: 'opted_out', botPaused: true });
-      await this.outbound.queue(hotel.id, conversation.id, OPT_OUT_REPLY);
+      await this.outbound.queue({
+        hotelId: hotel.id,
+        conversationId: conversation.id,
+        text: OPT_OUT_REPLY,
+      });
       return;
     }
 
     if (payload.kind !== 'text' || !payload.text) {
-      await this.outbound.queue(hotel.id, conversation.id, NON_TEXT_REPLY);
+      await this.outbound.queue({
+        hotelId: hotel.id,
+        conversationId: conversation.id,
+        text: NON_TEXT_REPLY,
+      });
       return;
     }
 
@@ -161,7 +169,7 @@ export class WhatsAppInboundService {
     });
 
     if (turn.outboundMessageId) {
-      await this.outbound.enqueue(hotel.id, turn.outboundMessageId);
+      await this.outbound.enqueue(hotel.id, turn.outboundMessageId, conversation.id);
     }
 
     if (turn.knowledgeGapWorthy) {

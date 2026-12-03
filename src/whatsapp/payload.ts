@@ -6,6 +6,8 @@
  * unrecognised message is counted and skipped, and the webhook still acks.
  */
 
+import { normalizePhone } from '../common/text.util';
+
 export type InboundKind = 'text' | 'media' | 'unsupported';
 
 export interface InboundMessage {
@@ -43,9 +45,8 @@ export interface ParsedWebhook {
   ignored: number;
 }
 
-export const WHATSAPP_OBJECT = 'whatsapp_business_account';
-
-/** Message types we turn into text. Everything else is media or unsupported. */
+export const WHATSAPP_OBJECT =
+  'whatsapp_business_account'; /** Message types we turn into text. Everything else is media or unsupported. */
 const MEDIA_TYPES = new Set(['image', 'audio', 'video', 'document', 'sticker']);
 
 export function parseWhatsappWebhook(payload: unknown): ParsedWebhook {
@@ -97,9 +98,11 @@ function parseMessage(
 ): InboundMessage | null {
   if (!message) return null;
 
-  const waId = asString(message.from);
+  const rawWaId = asString(message.from);
   const waMessageId = asString(message.id);
-  if (!waId || !waMessageId) return null;
+  if (!rawWaId || !waMessageId) return null;
+  const waId = normalizePhone(rawWaId);
+  if (!waId) return null;
 
   const type = asString(message.type) ?? 'unknown';
   const receivedAt = toDate(message.timestamp);
@@ -170,7 +173,7 @@ function parseStatus(
   return {
     waMessageId,
     status: state,
-    recipientId: asString(status.recipient_id) ?? '',
+    recipientId: normalizePhone(asString(status.recipient_id) ?? ''),
     timestamp: toDate(status.timestamp),
     phoneNumberId,
     errorCode: typeof firstError?.code === 'number' ? firstError.code : null,

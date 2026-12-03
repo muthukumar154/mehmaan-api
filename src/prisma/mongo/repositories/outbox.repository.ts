@@ -101,6 +101,8 @@ export class OutboxJobRepository {
     type: string;
     payload: Prisma.InputJsonValue;
     idempotencyKey: string;
+    /** Jobs sharing a key are processed strictly one after another. */
+    orderingKey?: string | null;
   }): Promise<OutboxJob> {
     try {
       return await this.client.outboxJob.create({
@@ -109,6 +111,7 @@ export class OutboxJobRepository {
           type: input.type,
           payload: input.payload,
           idempotencyKey: input.idempotencyKey,
+          orderingKey: input.orderingKey ?? null,
           nextAttemptAt: new Date(),
         },
       });
@@ -127,6 +130,20 @@ export class OutboxJobRepository {
     return this.client.outboxJob.findMany({
       where: { status: 'pending', nextAttemptAt: { lte: new Date() } },
       orderBy: { nextAttemptAt: 'asc' },
+      take: limit,
+    });
+  }
+
+  /**
+   * Every pending job, oldest first, regardless of when it is next due.
+   *
+   * The worker needs the jobs that are *not* due yet as well: an older job in
+   * backoff must hold back newer jobs that share its ordering key.
+   */
+  listPending(limit = 100): Promise<OutboxJob[]> {
+    return this.client.outboxJob.findMany({
+      where: { status: 'pending' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: limit,
     });
   }

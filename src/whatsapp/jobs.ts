@@ -43,6 +43,19 @@ export const sendJobSchema = z.object({
 
 export type SendJobPayload = z.infer<typeof sendJobSchema>;
 
+/**
+ * Per-guest FIFO scope for inbound turns: two hotels can share a phone number
+ * only by mistake, so hotelId is part of the key.
+ */
+export function inboundOrderingKey(hotelId: string, waId: string): string {
+  return `inbound:${hotelId}:${waId}`;
+}
+
+/** Replies to one conversation are delivered in the order they were queued. */
+export function sendOrderingKey(conversationId: string): string {
+  return `send:${conversationId}`;
+}
+
 export const statusJobSchema = z.object({
   hotelId: z.string().nullable(),
   waMessageId: z.string().min(1),

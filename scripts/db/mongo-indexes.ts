@@ -4,6 +4,7 @@ import * as dotenv from 'dotenv';
 dotenv.config();
 
 import { mongoClient } from '../../src/prisma/mongo.client';
+import type { Prisma } from '../../src/generated/prisma-mongo';
 
 /**
  * Creates the indexes Prisma cannot express on MongoDB: TTL expiry and indexes
@@ -27,6 +28,8 @@ interface RawIndex {
   key: Record<string, number>;
   /** Unique indexes are refused when duplicates already exist; keep them rare. */
   unique?: boolean;
+  /** Only documents matching this predicate take part in the index. */
+  partialFilterExpression?: Record<string, unknown>;
 }
 
 const TTL_INDEXES: TtlIndex[] = [
@@ -62,6 +65,17 @@ const RAW_INDEXES: RawIndex[] = [
     collection: 'hotels',
     name: 'hotels_channel_whatsappPhoneNumberId_idx',
     key: { 'channel.whatsappPhoneNumberId': 1 },
+  },
+  {
+    // Staff replies may be retried; only messages that carry a caller id are
+    // constrained, so the thousands without one stay unaffected. `role` is part
+    // of the key because one web-chat turn stores a guest message and an agent
+    // reply under the same client id.
+    collection: 'messages',
+    name: 'messages_conversationId_role_clientMessageId_unique',
+    key: { conversationId: 1, role: 1, clientMessageId: 1 },
+    unique: true,
+    partialFilterExpression: { clientMessageId: { $type: 'string' } },
   },
 ];
 
@@ -144,9 +158,12 @@ async function main(): Promise<void> {
             key: index.key,
             name: index.name,
             ...(index.unique ? { unique: true } : {}),
+            ...(index.partialFilterExpression
+              ? { partialFilterExpression: index.partialFilterExpression }
+              : {}),
           },
         ],
-      });
+      } as Prisma.InputJsonObject);
       created += 1;
       console.log(`+ ${index.collection}.${index.name} (raw)`);
     }

@@ -30,6 +30,8 @@ import { WhatsAppOutboundService } from '../whatsapp/outbound.service';
 
 const replySchema = z.object({
   text: z.string().trim().min(1).max(1_000),
+  // Optional so a retry of the same send does not post twice.
+  clientMessageId: z.string().trim().min(1).max(100).optional(),
 });
 
 const listQuerySchema = z.object({
@@ -180,7 +182,13 @@ export class ConversationsController {
       });
     }
 
-    const messageId = await this.outbound.queue(hotel.id, conversation.id, parsed.data.text);
+    const { messageId, created } = await this.outbound.queue({
+      hotelId: hotel.id,
+      conversationId: conversation.id,
+      text: parsed.data.text,
+      role: 'staff',
+      clientMessageId: parsed.data.clientMessageId,
+    });
 
     // A staff reply takes over the conversation: the bot stays silent until it
     // is resolved, so guest and staff never talk over each other.
@@ -188,16 +196,18 @@ export class ConversationsController {
     await this.conversations.setHandoff(conversation.id, { reason: 'staff_reply' });
     await this.conversations.assign(conversation.id, actor.userId);
 
-    await this.audit.record({
-      hotelId: hotel.id,
-      actorUserId: actor.userId,
-      action: 'conversation.reply',
-      targetType: 'conversation',
-      targetId: conversation.id,
-      metadata: { messageId },
-    });
+    if (created) {
+      await this.audit.record({
+        hotelId: hotel.id,
+        actorUserId: actor.userId,
+        action: 'conversation.reply',
+        targetType: 'conversation',
+        targetId: conversation.id,
+        metadata: { messageId },
+      });
+    }
 
-    return { queued: true, messageId };
+    return { queued: true, messageId, duplicate: !created };
   }
 
   @Post(':id/resolve')

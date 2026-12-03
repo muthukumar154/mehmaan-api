@@ -10,6 +10,7 @@ import { replyFlowCase } from './cases/reply-flow';
 import { smokeCase } from './cases/smoke';
 import { staffInboxCase } from './cases/staff-inbox';
 import { structuredCase } from './cases/structured';
+import { whatsappCorrectnessCase } from './cases/whatsapp-correctness';
 import { whatsappFlowCase } from './cases/whatsapp-flow';
 import { whatsappWebhookCase } from './cases/whatsapp-webhook';
 
@@ -33,6 +34,7 @@ const CASES: EvalCase[] = [
   staffInboxCase,
   whatsappWebhookCase,
   whatsappFlowCase,
+  whatsappCorrectnessCase,
 ];
 
 async function main(): Promise<void> {
