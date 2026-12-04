@@ -31,6 +31,15 @@ export class ConfigService {
     return clean(this.env.APP_BASE_URL) ?? `http://localhost:${this.port}`;
   }
 
+  /**
+   * Where staff read the workspace. Falls back to the first allowed CORS origin,
+   * which is the web app in every environment we run, then to the local dev
+   * port. Never the API base: an enquiry email must not link to the API host.
+   */
+  get webBaseUrl(): string {
+    return clean(this.env.WEB_BASE_URL) ?? this.corsOrigins[0] ?? 'http://localhost:3001';
+  }
+
   get corsOrigins(): string[] {
     return (clean(this.env.CORS_ORIGIN) ?? '')
       .split(',')

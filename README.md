@@ -597,7 +597,8 @@ enquiry for the front desk.
   never delay the guest's reply.
 - With no `SMTP_*` values the rows queue and nothing is sent; the conversation
   path is unaffected. Fill `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`
-  and `SMTP_FROM` to turn delivery on.
+  and `SMTP_FROM` to turn delivery on. Set `WEB_BASE_URL` to the dashboard origin
+  so the email's link opens the enquiries page rather than the API host.
 - Staff see the enquiry in the web app's **Enquiries** page and can mark it
   `quoted`, `won` or `lost`. `collecting` and `waiting_user` are system states.
 - `src/booking/provider.ts` is the Djubo seam. It defines `ProviderHandle` and an

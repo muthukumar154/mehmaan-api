@@ -9,6 +9,9 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
 
   APP_BASE_URL: z.string().optional(),
+  // Public URL of the dashboard. Enquiry emails link here; the API base is a
+  // different origin in production, so they cannot share one setting.
+  WEB_BASE_URL: z.string().optional(),
   CORS_ORIGIN: z.string().optional(),
 
   BETTER_AUTH_SECRET: z.string().optional(),

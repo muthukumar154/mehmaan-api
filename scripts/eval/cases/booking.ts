@@ -135,6 +135,8 @@ export const bookingCase = {
 
     process.env.LLM_PROVIDER = 'fake';
     process.env.EMBEDDING_PROVIDER = 'fake';
+    // The email must link to the dashboard, not to the API it was sent from.
+    process.env.WEB_BASE_URL = 'https://stay.example.test';
 
     const config = new ConfigService();
     const conversations = new ConversationRepository();
@@ -417,7 +419,13 @@ export const bookingCase = {
         email.subject.includes('12 Jan 2027') || email.subject.includes('to'),
         `subject carries the dates: ${email.subject}`,
       );
-      const rendered = renderInquiryEmail(inquiryEmailSchema.parse(email.payload));
+      const payloadData = inquiryEmailSchema.parse(email.payload);
+      assertEqual(
+        payloadData.inboxUrl,
+        'https://stay.example.test/inquiries',
+        'email links to the dashboard, not the API',
+      );
+      const rendered = renderInquiryEmail(payloadData);
       assert(rendered.text.includes('No price has been quoted'), 'email repeats the no-price rule');
       assert(rendered.text.includes('2 rooms'), 'email carries the room count');
       assert(rendered.text.includes('2 adults'), 'email carries the guest count');

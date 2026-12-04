@@ -86,7 +86,7 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
       },
       roomName: input.inquiry.room?.name ?? null,
       channel: input.channel,
-      inboxUrl: `${this.config.appBaseUrl.replace(/\/+$/, '')}/inquiries`,
+      inboxUrl: `${this.config.webBaseUrl.replace(/\/+$/, '')}/inquiries`,
       notes: input.notes ?? input.inquiry.notes ?? null,
     };
 
