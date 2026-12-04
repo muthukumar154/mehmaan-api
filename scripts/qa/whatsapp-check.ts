@@ -8,7 +8,7 @@ import { HotelSecretService } from '../../src/hotels/hotel-secret.service';
 import { HotelRepository } from '../../src/prisma/mongo/repositories/hotel.repository';
 import { HotelSecretRepository } from '../../src/prisma/mongo/repositories/hotel-secret.repository';
 import { mongoClient } from '../../src/prisma/mongo.client';
-import { verifyHandshakeToken, verifyWhatsAppSignature } from '../../src/whatsapp/signature';
+import { verifyHandshakeToken, verifyMetaSignature } from '../../src/whatsapp/signature';
 
 /**
  * Live WhatsApp readiness check.
@@ -58,7 +58,7 @@ async function main(): Promise<void> {
     .digest('hex')}`;
   checks.push({
     name: 'signature self-test',
-    ok: verifyWhatsAppSignature({
+    ok: verifyMetaSignature({
       rawBody: raw,
       header: signature,
       appSecret: config.whatsappAppSecret,

@@ -6,6 +6,7 @@ import {
   Get,
   NotFoundException,
   Param,
+  Optional,
   Post,
   Query,
 } from '@nestjs/common';
@@ -18,7 +19,9 @@ import { AuditLogRepository } from '../prisma/mongo/repositories/ops.repository'
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { MemberRepository } from '../prisma/mongo/repositories/organization.repository';
-import { WhatsAppOutboundService } from '../whatsapp/outbound.service';
+import { isChannelName } from '../channels/channel.types';
+import { ChannelOutboundService } from '../channels/outbound.service';
+import { RealtimeService } from '../realtime/realtime.service';
 
 /**
  * Staff inbox: list, inspect, reply and hand a conversation back to the bot.
@@ -43,6 +46,12 @@ const listQuerySchema = z.object({
   skip: z.coerce.number().int().min(0).optional(),
 });
 
+const messagesQuerySchema = z.object({
+  // A message id: return messages older than it.
+  before: z.string().trim().min(1).max(64).optional(),
+  take: z.coerce.number().int().min(1).max(100).optional(),
+});
+
 const assignSchema = z.object({
   // `me` is resolved to the caller; null releases the conversation.
   userId: z.string().trim().min(1).nullable(),
@@ -54,8 +63,9 @@ export class ConversationsController {
     private readonly conversations: ConversationRepository,
     private readonly messages: MessageRepository,
     private readonly members: MemberRepository,
-    private readonly outbound: WhatsAppOutboundService,
+    private readonly outbound: ChannelOutboundService,
     private readonly audit: AuditLogRepository,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
   @Get()
@@ -106,6 +116,42 @@ export class ConversationsController {
     };
   }
 
+  /** Older messages for infinite scroll; oldest first, like the detail view. */
+  @Get(':id/messages')
+  @RequirePermission('conversation:read')
+  @HotelScoped()
+  async messagesPage(
+    @CurrentHotel() hotel: Hotel,
+    @Param('id') id: string,
+    @Query() query: Record<string, unknown>,
+  ) {
+    const parsed = messagesQuerySchema.safeParse(query);
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.issues[0]?.message ?? 'Invalid query.');
+    }
+    const conversation = await this.findConversation(hotel, id);
+    const take = parsed.data.take ?? 50;
+
+    let before: Date | undefined;
+    if (parsed.data.before) {
+      const anchor = await this.messages.findById(parsed.data.before);
+      if (!anchor || anchor.conversationId !== conversation.id) {
+        throw new NotFoundException('Message not found.');
+      }
+      before = anchor.createdAt;
+    }
+
+    // One extra row tells the client whether to keep paging.
+    const page = await this.messages.listByConversation(conversation.id, {
+      take: take + 1,
+      before,
+    });
+    return {
+      messages: page.slice(0, take).reverse().map(toMessage),
+      hasMore: page.length > take,
+    };
+  }
+
   @Post(':id/assign')
   @RequirePermission('conversation:reply')
   @HotelScoped()
@@ -143,6 +189,7 @@ export class ConversationsController {
       targetId: conversation.id,
       metadata: { assignedTo: assignment.assignedTo },
     });
+    this.changed(hotel, conversation.id);
 
     return assignment;
   }
@@ -162,8 +209,11 @@ export class ConversationsController {
     }
 
     const conversation = await this.findConversation(hotel, id);
-    if (conversation.channel !== 'whatsapp') {
-      throw new BadRequestException('Only WhatsApp conversations can be answered here.');
+    const channel = conversation.channel;
+    if (!isChannelName(channel)) {
+      throw new BadRequestException(
+        'Only WhatsApp and Instagram conversations can be answered here.',
+      );
     }
     if (conversation.status === 'opted_out') {
       throw new ConflictException({
@@ -185,6 +235,7 @@ export class ConversationsController {
     const { messageId, created } = await this.outbound.queue({
       hotelId: hotel.id,
       conversationId: conversation.id,
+      channel,
       text: parsed.data.text,
       role: 'staff',
       clientMessageId: parsed.data.clientMessageId,
@@ -195,6 +246,7 @@ export class ConversationsController {
     await this.conversations.setBotPaused(conversation.id, true);
     await this.conversations.setHandoff(conversation.id, { reason: 'staff_reply' });
     await this.conversations.assign(conversation.id, actor.userId);
+    this.changed(hotel, conversation.id);
 
     if (created) {
       await this.audit.record({
@@ -228,8 +280,13 @@ export class ConversationsController {
       targetType: 'conversation',
       targetId: conversation.id,
     });
+    this.changed(hotel, conversation.id);
 
     return { resolved: true };
+  }
+
+  private changed(hotel: Hotel, conversationId: string): void {
+    this.realtime?.publish({ type: 'conversation.updated', hotelId: hotel.id, conversationId });
   }
 
   private async findConversation(hotel: Hotel, id: string): Promise<Conversation> {

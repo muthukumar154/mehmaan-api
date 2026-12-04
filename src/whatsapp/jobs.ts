@@ -1,5 +1,14 @@
 import { z } from 'zod';
+import type { InboundTurn } from '../channels/channel.types';
 import type { InboundMessage, InboundStatus } from './payload';
+
+// Shared with every channel; re-exported so existing imports keep working.
+export {
+  inboundOrderingKey,
+  sendJobSchema,
+  sendOrderingKey,
+  type SendJobPayload,
+} from '../channels/jobs';
 
 /** Job type names live in one place: the webhook writes them, the worker reads them. */
 export const WHATSAPP_INBOUND_JOB = 'whatsapp.inbound';
@@ -34,26 +43,6 @@ export function whatsappMessageEventId(waMessageId: string): string {
 
 export function whatsappStatusEventId(status: InboundStatus): string {
   return `status:${status.waMessageId}:${status.status}:${status.timestamp.getTime()}`;
-}
-
-export const sendJobSchema = z.object({
-  hotelId: z.string().min(1),
-  messageId: z.string().min(1),
-});
-
-export type SendJobPayload = z.infer<typeof sendJobSchema>;
-
-/**
- * Per-guest FIFO scope for inbound turns: two hotels can share a phone number
- * only by mistake, so hotelId is part of the key.
- */
-export function inboundOrderingKey(hotelId: string, waId: string): string {
-  return `inbound:${hotelId}:${waId}`;
-}
-
-/** Replies to one conversation are delivered in the order they were queued. */
-export function sendOrderingKey(conversationId: string): string {
-  return `send:${conversationId}`;
 }
 
 export const statusJobSchema = z.object({
@@ -94,5 +83,25 @@ export function toStatusJobPayload(
     receivedAt: status.timestamp.toISOString(),
     errorCode: status.errorCode,
     errorTitle: status.errorTitle,
+  };
+}
+
+/** A queued WhatsApp inbound job, in the shared pipeline's terms. */
+export function toInboundTurn(payload: InboundJobPayload): InboundTurn {
+  return {
+    channel: 'whatsapp',
+    hotelId: payload.hotelId,
+    accountId: payload.phoneNumberId,
+    userId: payload.waId,
+    providerMessageId: payload.waMessageId,
+    receivedAt: payload.receivedAt,
+    kind: payload.kind,
+    text: payload.text,
+    mediaType: payload.mediaType,
+    mediaId: payload.mediaId,
+    contactName: payload.contactName,
+    username: null,
+    phone: payload.waId,
+    rawType: payload.rawType,
   };
 }

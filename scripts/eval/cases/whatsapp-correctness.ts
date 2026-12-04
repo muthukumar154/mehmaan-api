@@ -15,7 +15,7 @@ import { mongoClient } from '../../../src/prisma/mongo.client';
 import type { OutboxJob } from '../../../src/generated/prisma-mongo';
 import { selectRunnableJobs } from '../../../src/jobs/worker';
 import { WHATSAPP_SEND_JOB, inboundOrderingKey, sendOrderingKey } from '../../../src/whatsapp/jobs';
-import { WhatsAppOutboundService } from '../../../src/whatsapp/outbound.service';
+import { ChannelOutboundService } from '../../../src/channels/outbound.service';
 import { parseWhatsappWebhook } from '../../../src/whatsapp/payload';
 import { assert, assertEqual } from '../assert';
 
@@ -167,7 +167,7 @@ export const whatsappCorrectnessCase = {
     const jobs = new OutboxJobRepository();
     const audit = new AuditLogRepository();
 
-    const outbound = new WhatsAppOutboundService(messages, conversations, jobs);
+    const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const controller = new ConversationsController(
       conversations,
       messages,
@@ -212,7 +212,7 @@ export const whatsappCorrectnessCase = {
         id: guestMessageId,
         hotelId: hotel.id,
         conversationId: conversation.id,
-        waMessageId: `wamid.${stamp}.guest`,
+        providerMessageId: `wamid.${stamp}.guest`,
         direction: 'inbound',
         role: 'guest',
         type: 'text',
@@ -263,7 +263,7 @@ export const whatsappCorrectnessCase = {
         id: randomUUID().replace(/-/g, ''),
         hotelId: hotel.id,
         conversationId: conversation.id,
-        waMessageId: `wamid.${stamp}.agent`,
+        providerMessageId: `wamid.${stamp}.agent`,
         direction: 'outbound',
         role: 'agent',
         type: 'text',

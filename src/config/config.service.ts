@@ -135,6 +135,34 @@ export class ConfigService {
     return Boolean(this.whatsappAppSecret && this.whatsappVerifyToken);
   }
 
+  // ── Meta app ───────────────────────────────────────────────────────
+  /** The Meta app that owns both channels; Unified Login uses its id/secret. */
+  get metaAppId(): string | undefined {
+    return clean(this.env.META_APP_ID) ?? clean(this.env.WHATSAPP_APP_ID);
+  }
+
+  get metaAppSecret(): string | undefined {
+    return clean(this.env.META_APP_SECRET) ?? this.whatsappAppSecret;
+  }
+
+  // ── Instagram (Unified Login) ──────────────────────────────────────
+  get instagramVerifyToken(): string | undefined {
+    return clean(this.env.INSTAGRAM_VERIFY_TOKEN);
+  }
+
+  get instagramApiVersion(): string {
+    return this.env.INSTAGRAM_API_VERSION;
+  }
+
+  /** Unified Login calls graph.facebook.com, the same host as WhatsApp. */
+  get instagramGraphBase(): string {
+    return this.whatsappGraphBase;
+  }
+
+  get isInstagramConfigured(): boolean {
+    return Boolean(this.metaAppSecret && this.instagramVerifyToken);
+  }
+
   // ── Observability ──────────────────────────────────────────────────
   get sentryDsn(): string | undefined {
     return clean(this.env.SENTRY_DSN);

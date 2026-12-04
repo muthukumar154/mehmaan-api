@@ -3,7 +3,7 @@ import { parseWhatsappWebhook } from '../../../src/whatsapp/payload';
 import {
   expectedSignature,
   verifyHandshakeToken,
-  verifyWhatsAppSignature,
+  verifyMetaSignature,
 } from '../../../src/whatsapp/signature';
 import { whatsappStatusEventId } from '../../../src/whatsapp/jobs';
 import { isOptOut } from '../../../src/whatsapp/opt-out';
@@ -97,11 +97,11 @@ export const whatsappWebhookCase = {
       'signature matches an independent HMAC',
     );
     assert(
-      verifyWhatsAppSignature({ rawBody: raw, header: signature, appSecret: secret }),
+      verifyMetaSignature({ rawBody: raw, header: signature, appSecret: secret }),
       'valid signature accepted',
     );
     assert(
-      !verifyWhatsAppSignature({
+      !verifyMetaSignature({
         rawBody: Buffer.from(`${BODY} `, 'utf8'),
         header: signature,
         appSecret: secret,
@@ -109,11 +109,11 @@ export const whatsappWebhookCase = {
       'tampered body rejected',
     );
     assert(
-      !verifyWhatsAppSignature({ rawBody: raw, header: signature, appSecret: 'wrong' }),
+      !verifyMetaSignature({ rawBody: raw, header: signature, appSecret: 'wrong' }),
       'wrong secret rejected',
     );
     assert(
-      !verifyWhatsAppSignature({ rawBody: raw, header: undefined, appSecret: secret }),
+      !verifyMetaSignature({ rawBody: raw, header: undefined, appSecret: secret }),
       'missing header rejected',
     );
 

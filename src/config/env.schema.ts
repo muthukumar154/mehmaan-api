@@ -37,6 +37,17 @@ export const envSchema = z.object({
   WHATSAPP_API_VERSION: z.string().default('v21.0'),
   WHATSAPP_GRAPH_BASE: z.string().default('https://graph.facebook.com'),
 
+  // The Meta app ("adas") that owns WhatsApp and Instagram. Falls back to
+  // WHATSAPP_APP_ID / WHATSAPP_APP_SECRET, which name the same app.
+  META_APP_ID: z.string().optional(),
+  META_APP_SECRET: z.string().optional(),
+  WHATSAPP_APP_ID: z.string().optional(),
+
+  // Instagram API with Unified Login: graph.facebook.com, Business Integration
+  // System User tokens, webhooks on the Meta app's `instagram` object.
+  INSTAGRAM_VERIFY_TOKEN: z.string().optional(),
+  INSTAGRAM_API_VERSION: z.string().default('v25.0'),
+
   SENTRY_DSN: z.string().optional(),
   SENTRY_ENVIRONMENT: z.string().optional(),
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),

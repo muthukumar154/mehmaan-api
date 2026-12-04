@@ -29,17 +29,21 @@ import { OutboxJobRepository } from '../../../src/prisma/mongo/repositories/outb
 import type { HotelSecretService } from '../../../src/hotels/hotel-secret.service';
 import { WindowClosedError } from '../../../src/jobs/errors';
 import { mongoClient } from '../../../src/prisma/mongo.client';
-import { WhatsAppInboundService } from '../../../src/whatsapp/inbound.service';
+import { ChannelAdapterRegistry } from '../../../src/channels/adapter.registry';
+import { ChannelInboundService } from '../../../src/channels/inbound.service';
+import { ChannelOutboundService } from '../../../src/channels/outbound.service';
+import { ChannelSendService } from '../../../src/channels/send.service';
+import { WhatsAppChannelAdapter } from '../../../src/whatsapp/adapter';
 import {
   WHATSAPP_SEND_JOB,
   sendJobSchema,
+  toInboundTurn,
   type InboundJobPayload,
 } from '../../../src/whatsapp/jobs';
-import { WhatsAppOutboundService } from '../../../src/whatsapp/outbound.service';
-import { WhatsAppSendService } from '../../../src/whatsapp/send.service';
 import type {
   SendTextInput,
   SendTextResult,
+  TypingIndicatorInput,
   WhatsAppTransport,
 } from '../../../src/whatsapp/transport';
 import { assert, assertEqual } from '../assert';
@@ -60,6 +64,13 @@ class FakeTransport implements WhatsAppTransport {
     const providerMessageId = `wamid.fake.${this.sent.length + 1}`;
     this.sent.push({ ...input, providerMessageId });
     return Promise.resolve({ providerMessageId });
+  }
+
+  readonly typing: TypingIndicatorInput[] = [];
+
+  showTyping(input: TypingIndicatorInput): Promise<void> {
+    this.typing.push(input);
+    return Promise.resolve();
   }
 }
 
@@ -151,21 +162,17 @@ export const whatsappFlowCase = {
     const jobs = new OutboxJobRepository();
 
     const turns = new ConversationTurnService(conversations, messages, retrieval, models);
-    const outbound = new WhatsAppOutboundService(messages, conversations, jobs);
+    const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const transport = new FakeTransport();
     // Credentials are provisioned and decrypted elsewhere; the eval only needs
     // the send path to see a token.
     const secrets = {
       whatsApp: () => Promise.resolve({ token: 'eval-token', businessAccountId: null }),
     } as unknown as HotelSecretService;
-    const sendService = new WhatsAppSendService(
-      messages,
-      conversations,
-      hotels,
-      secrets,
-      transport,
-    );
-    const inboundService = new WhatsAppInboundService(
+    const adapters = new ChannelAdapterRegistry();
+    adapters.register(new WhatsAppChannelAdapter(transport, secrets));
+    const sendService = new ChannelSendService(messages, conversations, hotels, adapters);
+    const channelInbound = new ChannelInboundService(
       hotels,
       conversations,
       messages,
@@ -174,7 +181,12 @@ export const whatsappFlowCase = {
       events,
       outbound,
       turns,
+      adapters,
     );
+    // The worker maps queued WhatsApp payloads to turns; the eval does the same.
+    const inboundService = {
+      handle: (payload: InboundJobPayload) => channelInbound.handle(toInboundTurn(payload)),
+    };
     const controller = new ConversationsController(
       conversations,
       messages,
@@ -264,7 +276,7 @@ export const whatsappFlowCase = {
 
       const agentMessage = stored.find((message) => message.role === 'agent');
       const sentMessage = await messages.findById(agentMessage!.id);
-      assertEqual(sentMessage?.waMessageId, 'wamid.fake.1', 'provider id persisted');
+      assertEqual(sentMessage?.providerMessageId, 'wamid.fake.1', 'provider id persisted');
 
       // ── Meta redelivers the same message id ───────────────────────────
       await inboundService.handle(
@@ -334,6 +346,7 @@ export const whatsappFlowCase = {
       const lateReply = await outbound.queue({
         hotelId: hotel.id,
         conversationId: conversation.id,
+        channel: 'whatsapp',
         text: 'Are you still there?',
       });
       const lateMessageId = lateReply.messageId;
@@ -353,6 +366,12 @@ export const whatsappFlowCase = {
       }
       assert(windowError instanceof WindowClosedError, 'closed window fails permanently');
       assertEqual(transport.sent.length, 2, 'nothing sent outside the window');
+      const lateStored = await messages.findById(lateMessageId);
+      const lateDelivery = (
+        lateStored?.payload as { delivery?: { status?: string; errorCode?: string } }
+      )?.delivery;
+      assertEqual(lateDelivery?.status, 'failed', 'the refused reply shows as failed in the inbox');
+      assertEqual(lateDelivery?.errorCode, 'window_closed', 'with the reason');
       // The real worker would mark this failed; delete it so the rest of the
       // eval is not revisited by a job that is deliberately un-sendable.
       if (lateJobId) await mongoClient.outboxJob.delete({ where: { id: lateJobId } });

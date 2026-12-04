@@ -163,6 +163,10 @@ type HotelChannel {
   whatsappPhoneNumberId   String?
   flowEnabled             Boolean
   flowId                  String?
+  instagramEnabled        Boolean @default(false)
+  // Instagram professional account id (webhook entry.id / user_id from /me).
+  instagramAccountId      String?
+  instagramUsername       String?
 }
 
 model Hotel {
@@ -194,6 +198,10 @@ model HotelSecret {
   hotelId                  String   @unique
   whatsappToken            String?
   whatsappBusinessAccountId String?
+  instagramToken           String?
+  instagramTokenExpiresAt  DateTime?
+  /// Unified Login tokens can be configured to never expire (debug_token expires_at = 0).
+  instagramTokenNeverExpires Boolean?
   djuboApiKey              String?
   djuboHotelId             String?
   updatedAt                DateTime @updatedAt
@@ -215,9 +223,11 @@ type ConversationMessage {
 }
 
 type ConversationContact {
-  phone  String?
-  name   String?
-  locale String?
+  phone    String?
+  name     String?
+  locale   String?
+  // Channel handle where there is no phone number (Instagram).
+  username String?
 }
 
 type ConversationHandoff {
@@ -288,7 +298,12 @@ model Message {
   id             String   @id @map("_id")
   hotelId        String
   conversationId String
-  waMessageId    String?
+  // Provider id of the message (WhatsApp wamid, Instagram mid). Stored under
+  // the original field name, so no data migration was needed.
+  providerMessageId String? @map("waMessageId")
+  // Every provider id when one stored message went out as several (Instagram
+  // splits long replies); also the resume point for a retried split send.
+  providerMessageIds String[]
   clientMessageId String?
   direction      String
   role           String
@@ -300,7 +315,8 @@ model Message {
 
   @@index([conversationId, createdAt])
   @@index([conversationId, clientMessageId])
-  @@index([waMessageId])
+  @@index([providerMessageId])
+  @@index([providerMessageIds])
   @@map("messages")
 }
 
@@ -312,6 +328,7 @@ model Lead {
   conversationId String?
   phone          String?
   name           String?
+  username       String?
   email          String?
   source         String   @default("whatsapp")
   status         String   @default("new")
@@ -476,4 +493,22 @@ model AuditLog {
   @@index([hotelId, createdAt])
   @@index([actorUserId, createdAt])
   @@map("audit_logs")
+}
+
+/// Demo requests from the public marketing site. Read by platform admins.
+model DemoRequest {
+  id        String   @id @map("_id")
+  name      String
+  email     String
+  phone     String?
+  hotelName String
+  city      String?
+  rooms     Int?
+  message   String?
+  status    String   @default("new")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, createdAt])
+  @@map("demo_requests")
 }

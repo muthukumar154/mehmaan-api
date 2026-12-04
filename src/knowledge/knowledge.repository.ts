@@ -71,6 +71,24 @@ export class KnowledgeRepository {
     });
   }
 
+  /** The newest version of one source, active or retired. */
+  latestSource(hotelId: string, externalKey: string): Promise<KnowledgeSource | null> {
+    return this.client.knowledgeSource.findFirst({
+      where: { hotelId, externalKey },
+      orderBy: { version: 'desc' },
+    });
+  }
+
+  /** A source's chunks in order, used to rebuild text for sources stored before bodies were kept. */
+  async chunkTexts(sourceId: string): Promise<string[]> {
+    const chunks = await this.client.knowledgeChunk.findMany({
+      where: { sourceId },
+      orderBy: { chunkIndex: 'asc' },
+      select: { content: true },
+    });
+    return chunks.map((chunk) => chunk.content);
+  }
+
   listSources(hotelId: string): Promise<KnowledgeSource[]> {
     return this.client.knowledgeSource.findMany({
       where: { hotelId },

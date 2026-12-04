@@ -68,8 +68,38 @@ export class MessageRepository {
     });
   }
 
-  findByWaMessageId(waMessageId: string): Promise<Message | null> {
-    return this.client.message.findFirst({ where: { waMessageId } });
+  /**
+   * Looks a provider id up on both the primary id and the split-send ids, so an
+   * Instagram echo of the second part of a long reply is still recognised.
+   */
+  findByProviderMessageId(providerMessageId: string): Promise<Message | null> {
+    return this.client.message.findFirst({
+      where: {
+        OR: [{ providerMessageId }, { providerMessageIds: { has: providerMessageId } }],
+      },
+    });
+  }
+
+  /** Records one delivered part of a split send; the list is the resume point. */
+  async recordPartSent(id: string, providerMessageId: string | null): Promise<void> {
+    await this.client.message.update({
+      where: { id },
+      // A part without a provider id still counts, or a retry would resend it.
+      data: { providerMessageIds: { push: providerMessageId ?? 'unknown' } },
+    });
+  }
+
+  /**
+   * Recent outbound messages of a conversation. An Instagram echo can arrive
+   * before the send job has stored its provider id; matching on recent text
+   * keeps that race from being mistaken for a staff reply.
+   */
+  listRecentOutbound(conversationId: string, since: Date): Promise<Message[]> {
+    return this.client.message.findMany({
+      where: { conversationId, direction: 'outbound', createdAt: { gte: since } },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    });
   }
 
   /**
@@ -119,7 +149,7 @@ export class MessageRepository {
    * Records a successful send. The provider id is the key Meta later quotes in
    * delivery callbacks, so it must be persisted immediately.
    */
-  async markSent(id: string, waMessageId: string | null): Promise<void> {
+  async markSent(id: string, providerMessageId: string | null): Promise<void> {
     const message = await this.client.message.findUnique({ where: { id } });
     if (!message) return;
 
@@ -136,7 +166,7 @@ export class MessageRepository {
     await this.client.message.update({
       where: { id },
       data: {
-        ...(waMessageId ? { waMessageId } : {}),
+        ...(providerMessageId ? { providerMessageId } : {}),
         payload: {
           ...existing,
           ...(keepDelivery
@@ -145,7 +175,7 @@ export class MessageRepository {
                 delivery: {
                   status: 'sent',
                   at: new Date().toISOString(),
-                  providerMessageId: waMessageId,
+                  providerMessageId,
                 },
               }),
         },

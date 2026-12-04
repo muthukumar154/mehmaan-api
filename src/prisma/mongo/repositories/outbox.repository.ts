@@ -103,6 +103,8 @@ export class OutboxJobRepository {
     idempotencyKey: string;
     /** Jobs sharing a key are processed strictly one after another. */
     orderingKey?: string | null;
+    /** Earliest time the job may run; defaults to now. */
+    runAt?: Date;
   }): Promise<OutboxJob> {
     try {
       return await this.client.outboxJob.create({
@@ -112,7 +114,7 @@ export class OutboxJobRepository {
           payload: input.payload,
           idempotencyKey: input.idempotencyKey,
           orderingKey: input.orderingKey ?? null,
-          nextAttemptAt: new Date(),
+          nextAttemptAt: input.runAt ?? new Date(),
         },
       });
     } catch (error) {

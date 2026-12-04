@@ -246,7 +246,7 @@ async function main(): Promise<void> {
             role: 'agent',
             text: 'newer',
             createdAt,
-            waMessageId: 'wamid-spike-1',
+            providerMessageId: 'wamid-spike-1',
           },
         ]);
 
@@ -260,7 +260,7 @@ async function main(): Promise<void> {
         assertEqual(before.length, 1, 'before cursor');
         assertEqual(before[0].text, 'older', 'before cursor row');
 
-        const byWa = await repo.messages.findByWaMessageId('wamid-spike-1');
+        const byWa = await repo.messages.findByProviderMessageId('wamid-spike-1');
         assert(byWa, 'wa message id lookup');
         assertEqual(byWa.text, 'newer', 'wa message id row');
       },

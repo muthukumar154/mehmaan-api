@@ -23,6 +23,9 @@ export class HotelSecretRepository {
     data: {
       whatsappToken?: string | null;
       whatsappBusinessAccountId?: string | null;
+      instagramToken?: string | null;
+      instagramTokenExpiresAt?: Date | null;
+      instagramTokenNeverExpires?: boolean | null;
       djuboApiKey?: string | null;
       djuboHotelId?: string | null;
     },
@@ -36,5 +39,10 @@ export class HotelSecretRepository {
       },
       update: data,
     });
+  }
+
+  /** Every hotel with an Instagram token, for the daily expiry check. */
+  listInstagram(): Promise<HotelSecret[]> {
+    return this.client.hotelSecret.findMany({ where: { instagramToken: { not: null } } });
   }
 }

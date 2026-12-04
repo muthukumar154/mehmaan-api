@@ -14,10 +14,13 @@ import { mongoClient } from '../../src/prisma/mongo.client';
  * Platform admins bypass hotel scoping. Keep this list short and audited.
  */
 async function main(): Promise<void> {
-  const email = process.argv[2]?.trim() ?? process.env.PROMOTE_EMAIL?.trim();
-  const mode = process.argv[3]?.trim() === 'demote' ? 'demote' : 'promote';
+  // `pnpm admin:demote <email>` passes "demote" before the email, so accept it anywhere.
+  const args = process.argv.slice(2).map((arg) => arg.trim());
+  const mode = args.includes('demote') ? 'demote' : 'promote';
+  const email =
+    args.find((arg) => arg !== 'demote' && arg !== 'promote') ?? process.env.PROMOTE_EMAIL?.trim();
 
-  if (!email) throw new Error('Usage: pnpm admin:promote <email> [demote]');
+  if (!email) throw new Error('Usage: pnpm admin:promote <email>  |  pnpm admin:demote <email>');
 
   await mongoClient.$connect();
   try {

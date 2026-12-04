@@ -15,7 +15,8 @@ import {
 import { OutboxJobRepository } from '../../../src/prisma/mongo/repositories/outbox.repository';
 import { AuditLogRepository } from '../../../src/prisma/mongo/repositories/ops.repository';
 import { mongoClient } from '../../../src/prisma/mongo.client';
-import { WhatsAppOutboundService } from '../../../src/whatsapp/outbound.service';
+import { ChannelOutboundService } from '../../../src/channels/outbound.service';
+import { RealtimeService, type RealtimeEvent } from '../../../src/realtime/realtime.service';
 import { assert, assertEqual } from '../assert';
 
 /**
@@ -75,18 +76,16 @@ export const staffInboxCase = {
     const conversations = new ConversationRepository();
     const messages = new MessageRepository();
     const audit = new AuditLogRepository();
-    const outbound = new WhatsAppOutboundService(
-      messages,
-      conversations,
-      new OutboxJobRepository(),
-    );
+    const outbound = new ChannelOutboundService(messages, conversations, new OutboxJobRepository());
 
+    const realtime = new RealtimeService();
     const controller = new ConversationsController(
       conversations,
       messages,
       members,
       outbound,
       audit,
+      realtime,
     );
 
     const stamp = Date.now();
@@ -286,7 +285,64 @@ export const staffInboxCase = {
       page = await controller.list(hotel, owner, { assignedTo: 'me' });
       assertEqual(page.total, 0, 'released conversation leaves the mine queue');
 
-      console.log('  assignment, filters, search and previews verified');
+      // ── Instagram handles are searchable, with or without @ ─────────
+      const insta = await conversations.ensure({
+        hotelId: hotel.id,
+        channel: 'instagram',
+        channelUserId: `5551${stamp}`,
+        contact: { name: 'Kiran', username: 'kiran.travels', locale: 'en' },
+      });
+      page = await controller.list(hotel, owner, { q: '@kiran.trav' });
+      assertEqual(page.conversations[0]?.id, insta.id, 'search finds an Instagram @handle');
+      page = await controller.list(hotel, owner, { q: 'travels' });
+      assertEqual(page.total, 1, 'handle search works without the @');
+
+      // ── Message paging walks backwards, oldest first per page ───────
+      for (let index = 1; index <= 3; index += 1) {
+        await messages.create({
+          id: randomUUID().replace(/-/g, ''),
+          hotelId: hotel.id,
+          conversationId: asha.id,
+          direction: 'inbound',
+          role: 'guest',
+          type: 'text',
+          text: `follow-up ${index}`,
+          createdAt: new Date(Date.now() - (5 - index) * 60_000),
+        });
+      }
+      const newest = await controller.messagesPage(hotel, asha.id, { take: '2' });
+      assertEqual(
+        newest.messages.map((message) => message.text).join('|'),
+        'follow-up 2|follow-up 3',
+        'first page is the newest messages, oldest first',
+      );
+      assertEqual(newest.hasMore, true, 'more messages exist');
+      const older = await controller.messagesPage(hotel, asha.id, {
+        take: '2',
+        before: newest.messages[0].id,
+      });
+      assertEqual(
+        older.messages.map((message) => message.text).join('|'),
+        'Do you have parking?|follow-up 1',
+        'before= returns the page above',
+      );
+      assertEqual(older.hasMore, false, 'paging ends at the first message');
+
+      // ── Live events reach only this hotel's subscribers ─────────────
+      const mine: RealtimeEvent[] = [];
+      const others: RealtimeEvent[] = [];
+      const stopMine = realtime.subscribe(hotel.id, (event) => mine.push(event));
+      const stopOthers = realtime.subscribe('some-other-hotel', (event) => others.push(event));
+      await controller.assign(hotel, owner, priya.id, { userId: 'me' });
+      stopMine();
+      stopOthers();
+      assertEqual(mine.length, 1, 'assign publishes one event');
+      assertEqual(mine[0]?.type, 'conversation.updated', 'event type');
+      assertEqual(mine[0]?.conversationId, priya.id, 'event names the conversation');
+      assertEqual(others.length, 0, 'other hotels receive nothing');
+      assertEqual(realtime.listenerCount(hotel.id), 0, 'unsubscribe removes the listener');
+
+      console.log('  assignment, filters, search, paging, previews and live events verified');
     } finally {
       await mongoClient.message.deleteMany({ where: { hotelId: hotel.id } });
       await mongoClient.conversation.deleteMany({ where: { hotelId: hotel.id } });

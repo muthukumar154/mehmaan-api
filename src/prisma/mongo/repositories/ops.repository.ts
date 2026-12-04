@@ -1,6 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { AuditLog, KnowledgeGap, Prisma, WebhookEvent } from '../../../generated/prisma-mongo';
+import type {
+  AuditLog,
+  DemoRequest,
+  KnowledgeGap,
+  Prisma,
+  WebhookEvent,
+} from '../../../generated/prisma-mongo';
 import { mongoClient } from '../../mongo.client';
 
 /**
@@ -115,6 +121,18 @@ export class KnowledgeGapRepository {
     });
   }
 
+  findById(id: string): Promise<KnowledgeGap | null> {
+    return this.client.knowledgeGap.findUnique({ where: { id } });
+  }
+
+  countOpen(hotelId: string): Promise<number> {
+    return this.client.knowledgeGap.count({ where: { hotelId, status: 'open' } });
+  }
+
+  async dismiss(id: string): Promise<void> {
+    await this.client.knowledgeGap.update({ where: { id }, data: { status: 'dismissed' } });
+  }
+
   async markAnswered(id: string, resolvedSourceId: string): Promise<void> {
     await this.client.knowledgeGap.update({
       where: { id },
@@ -166,4 +184,36 @@ function isUniqueViolation(error: unknown): boolean {
     'code' in error &&
     (error as { code?: string }).code === 'P2002'
   );
+}
+
+/** Demo requests from the marketing site; platform admins work through them. */
+@Injectable()
+export class DemoRequestRepository {
+  private readonly client = mongoClient;
+
+  create(data: Omit<Prisma.DemoRequestCreateInput, 'id'>): Promise<DemoRequest> {
+    return this.client.demoRequest.create({
+      data: { id: randomUUID().replace(/-/g, ''), ...data },
+    });
+  }
+
+  list(params: { status?: string; take?: number } = {}): Promise<DemoRequest[]> {
+    return this.client.demoRequest.findMany({
+      where: params.status ? { status: params.status } : {},
+      orderBy: { createdAt: 'desc' },
+      take: params.take ?? 100,
+    });
+  }
+
+  findById(id: string): Promise<DemoRequest | null> {
+    return this.client.demoRequest.findUnique({ where: { id } });
+  }
+
+  setStatus(id: string, status: string): Promise<DemoRequest> {
+    return this.client.demoRequest.update({ where: { id }, data: { status } });
+  }
+
+  countNew(): Promise<number> {
+    return this.client.demoRequest.count({ where: { status: 'new' } });
+  }
 }

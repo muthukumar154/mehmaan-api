@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import { safeEqual } from '../common/crypto.util';
 
 /**
- * Meta signs the raw request body with the app secret:
+ * Meta signs the raw request body with the app secret (WhatsApp and Instagram alike):
  *   X-Hub-Signature-256: sha256=<hex hmac>
  *
  * The comparison must be over the bytes Meta sent, before any JSON parsing or
@@ -13,7 +13,7 @@ export function expectedSignature(rawBody: Buffer, appSecret: string): string {
   return `sha256=${createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
 }
 
-export function verifyWhatsAppSignature(input: {
+export function verifyMetaSignature(input: {
   rawBody: Buffer | undefined;
   header: string | undefined;
   appSecret: string | undefined;

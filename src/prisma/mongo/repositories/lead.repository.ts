@@ -43,11 +43,38 @@ export class LeadRepository {
     });
   }
 
-  listForHotel(hotelId: string, params: { status?: string; take?: number } = {}): Promise<Lead[]> {
+  listForHotel(
+    hotelId: string,
+    params: { status?: string; take?: number; q?: string } = {},
+  ): Promise<Lead[]> {
+    // Prisma's `contains` is a plain substring match, so no escaping is needed.
+    const term = params.q?.trim();
     return this.client.lead.findMany({
-      where: { hotelId, ...(params.status ? { status: params.status } : {}) },
+      where: {
+        hotelId,
+        ...(params.status ? { status: params.status } : {}),
+        ...(term
+          ? {
+              OR: [
+                { name: { contains: term, mode: 'insensitive' } },
+                { phone: { contains: term } },
+                { username: { contains: term.replace(/^@/, ''), mode: 'insensitive' } },
+                { email: { contains: term, mode: 'insensitive' } },
+              ],
+            }
+          : {}),
+      },
       orderBy: { lastActivityAt: 'desc' },
       take: params.take ?? 50,
     });
+  }
+
+  async countByStatus(hotelId: string): Promise<Record<string, number>> {
+    const groups = await this.client.lead.groupBy({
+      by: ['status'],
+      where: { hotelId },
+      _count: true,
+    });
+    return Object.fromEntries(groups.map((group) => [group.status, group._count]));
   }
 }

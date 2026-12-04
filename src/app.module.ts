@@ -6,6 +6,8 @@ import { PermissionGuard } from './auth/guards/permission.guard';
 import { SessionGuard } from './auth/guards/session.guard';
 import { ConfigModule } from './config/config.module';
 import { ConversationsModule } from './conversations/conversations.module';
+import { RealtimeModule } from './realtime/realtime.module';
+import { InsightsModule } from './insights/insights.module';
 import { HealthModule } from './health/health.module';
 import { HotelsModule } from './hotels/hotels.module';
 import { JobsModule } from './jobs/jobs.module';
@@ -15,6 +17,7 @@ import { ObservabilityModule } from './observability/observability.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { MongoRepositoriesModule } from './prisma/mongo/repositories/repositories.module';
 import { WhatsAppModule } from './whatsapp/whatsapp.module';
+import { InstagramModule } from './instagram/instagram.module';
 
 @Module({
   imports: [
@@ -29,7 +32,10 @@ import { WhatsAppModule } from './whatsapp/whatsapp.module';
     KnowledgeModule,
     AgentModule,
     WhatsAppModule,
+    InstagramModule,
     ConversationsModule,
+    RealtimeModule,
+    InsightsModule,
     HealthModule,
   ],
   providers: [

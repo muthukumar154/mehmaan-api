@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Member, Organization, Prisma } from '../../../generated/prisma-mongo';
+import type { Member, Organization, Prisma, User } from '../../../generated/prisma-mongo';
 import { mongoClient } from '../../mongo.client';
 
 @Injectable()
@@ -31,6 +31,10 @@ export class MemberRepository {
     return this.client.member.findFirst({ where: { userId, organizationId } });
   }
 
+  countByOrg(organizationId: string): Promise<number> {
+    return this.client.member.count({ where: { organizationId } });
+  }
+
   listByOrg(organizationId: string): Promise<Member[]> {
     return this.client.member.findMany({
       where: { organizationId },
@@ -44,5 +48,26 @@ export class MemberRepository {
 
   delete(id: string): Promise<Member> {
     return this.client.member.delete({ where: { id } });
+  }
+}
+
+/** Better Auth's users, read-only here: accounts are created through Better Auth. */
+@Injectable()
+export class UserRepository {
+  private readonly client = mongoClient;
+
+  findByEmail(email: string): Promise<User | null> {
+    return this.client.user.findUnique({ where: { email: email.toLowerCase() } });
+  }
+
+  findByIds(ids: string[]): Promise<Pick<User, 'id' | 'email' | 'name'>[]> {
+    return this.client.user.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, email: true, name: true },
+    });
+  }
+
+  count(): Promise<number> {
+    return this.client.user.count();
   }
 }

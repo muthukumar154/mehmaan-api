@@ -1,10 +1,11 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { ConversationTurnService } from '../conversation/turn.service';
+import { RealtimeService } from '../realtime/realtime.service';
 
 /**
  * Public web chat: one guest turn, end to end.
@@ -50,7 +51,12 @@ export class ReplyService {
     private readonly conversations: ConversationRepository,
     private readonly messages: MessageRepository,
     private readonly turns: ConversationTurnService,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
+
+  private publishChange(hotelId: string, conversationId: string): void {
+    this.realtime?.publish({ type: 'message.created', hotelId, conversationId });
+  }
 
   async handle(input: ChatInput): Promise<ChatResult> {
     const started = performance.now();
@@ -87,6 +93,8 @@ export class ReplyService {
       clientMessageId,
     });
 
+    this.publishChange(hotel.id, conversation.id);
+
     if (conversation.botPaused || conversation.status === 'waiting_human') {
       return {
         conversationId: conversation.id,
@@ -113,6 +121,8 @@ export class ReplyService {
       locale,
       clientMessageId,
     });
+
+    this.publishChange(hotel.id, conversation.id);
 
     return {
       conversationId: conversation.id,

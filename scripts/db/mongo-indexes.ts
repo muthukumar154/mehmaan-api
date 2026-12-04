@@ -67,6 +67,12 @@ const RAW_INDEXES: RawIndex[] = [
     key: { 'channel.whatsappPhoneNumberId': 1 },
   },
   {
+    // Inbound Instagram routing: webhook entry.id → hotel.
+    collection: 'hotels',
+    name: 'hotels_channel_instagramAccountId_idx',
+    key: { 'channel.instagramAccountId': 1 },
+  },
+  {
     // Staff replies may be retried; only messages that carry a caller id are
     // constrained, so the thousands without one stay unaffected. `role` is part
     // of the key because one web-chat turn stores a guest message and an agent

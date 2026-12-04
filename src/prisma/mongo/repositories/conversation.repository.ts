@@ -130,6 +130,25 @@ export class ConversationRepository {
     return { inline, archived };
   }
 
+  async overviewCounts(hotelId: string, since: Date) {
+    const [total, waitingHuman, activeToday, byChannel] = await Promise.all([
+      this.client.conversation.count({ where: { hotelId } }),
+      this.client.conversation.count({ where: { hotelId, status: 'waiting_human' } }),
+      this.client.conversation.count({ where: { hotelId, lastMessageAt: { gte: since } } }),
+      this.client.conversation.groupBy({ by: ['channel'], where: { hotelId }, _count: true }),
+    ]);
+    return {
+      total,
+      waitingHuman,
+      activeToday,
+      byChannel: Object.fromEntries(byChannel.map((row) => [row.channel, row._count])),
+    };
+  }
+
+  countForHotel(hotelId: string): Promise<number> {
+    return this.client.conversation.count({ where: { hotelId } });
+  }
+
   update(id: string, data: Prisma.ConversationUpdateInput): Promise<Conversation> {
     return this.client.conversation.update({ where: { id }, data });
   }
@@ -252,6 +271,8 @@ export class ConversationRepository {
         $or: terms.flatMap((term) => [
           { channelUserId: { $regex: term, $options: 'i' } },
           { 'contact.name': { $regex: term, $options: 'i' } },
+          // Instagram handles, typed with or without the leading @.
+          { 'contact.username': { $regex: term.replace(/^@/, ''), $options: 'i' } },
         ]),
       });
     }

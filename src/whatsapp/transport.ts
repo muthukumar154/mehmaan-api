@@ -22,8 +22,20 @@ export interface SendTextResult {
   providerMessageId: string | null;
 }
 
+export interface TypingIndicatorInput {
+  phoneNumberId: string;
+  token: string;
+  /** The inbound message being answered: Meta marks it read and shows "typing…". */
+  waMessageId: string;
+}
+
 export interface WhatsAppTransport {
   sendText(input: SendTextInput): Promise<SendTextResult>;
+  /**
+   * Shows the guest a typing indicator (and blue ticks on their message). Meta
+   * clears it when our reply lands or after ~25 seconds, whichever comes first.
+   */
+  showTyping(input: TypingIndicatorInput): Promise<void>;
 }
 
 /** Injection token: the interface cannot be a Nest provider on its own. */
@@ -116,5 +128,33 @@ export class CloudApiTransport implements WhatsAppTransport {
     }
 
     return { providerMessageId: payload.messages?.[0]?.id ?? null };
+  }
+
+  async showTyping(input: TypingIndicatorInput): Promise<void> {
+    const url = `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${input.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        status: 'read',
+        message_id: input.waMessageId,
+        typing_indicator: { type: 'text' },
+      }),
+      signal: AbortSignal.timeout(5_000),
+    });
+
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as GraphSendResponse;
+      throw new WhatsAppApiError(
+        `Typing indicator rejected: ${payload.error?.message ?? response.statusText}`,
+        response.status,
+        payload.error?.code ?? null,
+        payload.error?.error_subcode ?? null,
+      );
+    }
   }
 }

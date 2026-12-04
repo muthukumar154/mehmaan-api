@@ -1,4 +1,14 @@
-import { Body, Controller, Delete, Get, Logger, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Logger,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
 import type { Hotel } from '../generated/prisma-mongo';
 import { CurrentHotel } from '../auth/current-user.decorator';
 import { HotelScoped, RequirePermission } from '../auth/decorators';
@@ -81,6 +91,34 @@ export class KnowledgeController {
         };
       }),
       totalVersions: sources.length,
+    };
+  }
+
+  /** One source with its text, for the editor. */
+  @Get('sources/:externalKey')
+  @RequirePermission('kb:read')
+  @HotelScoped()
+  async getSource(@CurrentHotel() hotel: Hotel, @Param('externalKey') externalKey: string) {
+    const source = await this.repo.latestSource(hotel.id, externalKey);
+    if (!source) throw new NotFoundException('Source not found.');
+
+    const metadata = (source.metadata ?? {}) as Record<string, unknown>;
+    const stored = typeof metadata.body === 'string' ? metadata.body : null;
+    const body = stored ?? (await this.repo.chunkTexts(source.id)).join('\n\n');
+
+    return {
+      source: {
+        id: source.id,
+        externalKey: source.externalKey,
+        title: source.title,
+        type: source.type,
+        version: source.version,
+        active: source.active,
+        body,
+        // 'chunks' means the text was rebuilt and may differ slightly in spacing.
+        bodySource: stored ? 'stored' : 'chunks',
+        updatedAt: source.updatedAt,
+      },
     };
   }
 

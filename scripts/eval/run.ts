@@ -13,6 +13,9 @@ import { structuredCase } from './cases/structured';
 import { whatsappCorrectnessCase } from './cases/whatsapp-correctness';
 import { whatsappFlowCase } from './cases/whatsapp-flow';
 import { whatsappWebhookCase } from './cases/whatsapp-webhook';
+import { instagramFlowCase } from './cases/instagram-flow';
+import { instagramWebhookCase } from './cases/instagram-webhook';
+import { workspaceCase } from './cases/workspace';
 
 interface EvalCase {
   name: string;
@@ -35,6 +38,9 @@ const CASES: EvalCase[] = [
   whatsappWebhookCase,
   whatsappFlowCase,
   whatsappCorrectnessCase,
+  instagramWebhookCase,
+  instagramFlowCase,
+  workspaceCase,
 ];
 
 async function main(): Promise<void> {

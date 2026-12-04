@@ -1,25 +1,20 @@
 import { Module } from '@nestjs/common';
-import { ConversationModule } from '../conversation/conversation.module';
+import { ChannelsModule } from '../channels/channels.module';
 import { HotelsModule } from '../hotels/hotels.module';
+import { WhatsAppChannelAdapter } from './adapter';
 import { WhatsAppJobDispatcher } from './dispatcher';
-import { WhatsAppInboundService } from './inbound.service';
-import { WhatsAppOutboundService } from './outbound.service';
-import { WhatsAppSendService } from './send.service';
 import { WhatsAppStatusService } from './status.service';
 import { CloudApiTransport, WHATSAPP_TRANSPORT } from './transport';
 import { WhatsAppWebhookController } from './webhook.controller';
 
 @Module({
-  imports: [ConversationModule, HotelsModule],
+  imports: [ChannelsModule, HotelsModule],
   controllers: [WhatsAppWebhookController],
   providers: [
     { provide: WHATSAPP_TRANSPORT, useClass: CloudApiTransport },
-    WhatsAppOutboundService,
-    WhatsAppInboundService,
-    WhatsAppSendService,
+    WhatsAppChannelAdapter,
     WhatsAppStatusService,
     WhatsAppJobDispatcher,
   ],
-  exports: [WhatsAppOutboundService],
 })
 export class WhatsAppModule {}

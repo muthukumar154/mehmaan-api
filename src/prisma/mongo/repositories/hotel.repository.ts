@@ -18,10 +18,19 @@ export class HotelRepository {
    * then re-reads the document through the typed client. The index on
    * `channel.whatsappPhoneNumberId` is created by `scripts/db/mongo-indexes.ts`.
    */
-  async findByWhatsappPhoneNumberId(phoneNumberId: string): Promise<Hotel | null> {
+  findByWhatsappPhoneNumberId(phoneNumberId: string): Promise<Hotel | null> {
+    return this.findActiveByChannelField('channel.whatsappPhoneNumberId', phoneNumberId);
+  }
+
+  /** Inbound Instagram routing: Meta sends the receiving account id (entry.id). */
+  findByInstagramAccountId(accountId: string): Promise<Hotel | null> {
+    return this.findActiveByChannelField('channel.instagramAccountId', accountId);
+  }
+
+  private async findActiveByChannelField(path: string, value: string): Promise<Hotel | null> {
     const result = (await this.client.$runCommandRaw({
       find: 'hotels',
-      filter: { 'channel.whatsappPhoneNumberId': phoneNumberId },
+      filter: { [path]: value },
       projection: { _id: 1 },
       limit: 1,
     })) as { cursor?: { firstBatch?: Array<{ _id?: unknown }> } };

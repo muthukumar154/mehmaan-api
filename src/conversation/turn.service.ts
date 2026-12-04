@@ -30,6 +30,8 @@ export interface TurnInput {
   locale?: string | null;
   /** Echoed onto the outbound message so web retries can replay the reply. */
   clientMessageId?: string | null;
+  /** Channels with short messages (Instagram) ask the model to stay under this. */
+  maxReplyChars?: number | null;
 }
 
 export interface TurnResult {
@@ -97,6 +99,7 @@ export class ConversationTurnService {
       history,
       message: input.text,
       locale: input.locale,
+      maxReplyChars: input.maxReplyChars,
     });
 
     const modelStarted = performance.now();

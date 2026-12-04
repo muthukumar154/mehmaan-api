@@ -1,6 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { type StatusJobPayload } from './jobs';
+import { RealtimeService } from '../realtime/realtime.service';
 
 /**
  * Delivery callbacks: sent → delivered → read, or failed with a Meta error.
@@ -11,10 +12,13 @@ import { type StatusJobPayload } from './jobs';
  */
 @Injectable()
 export class WhatsAppStatusService {
-  constructor(private readonly messages: MessageRepository) {}
+  constructor(
+    private readonly messages: MessageRepository,
+    @Optional() private readonly realtime?: RealtimeService,
+  ) {}
 
   async handle(payload: StatusJobPayload): Promise<void> {
-    const message = await this.messages.findByWaMessageId(payload.waMessageId);
+    const message = await this.messages.findByProviderMessageId(payload.waMessageId);
     // Unknown ids are normal: older sends, or messages sent outside the app.
     if (!message) return;
 
@@ -23,6 +27,11 @@ export class WhatsAppStatusService {
       at: payload.receivedAt,
       errorCode: payload.errorCode,
       errorTitle: payload.errorTitle,
+    });
+    this.realtime?.publish({
+      type: 'message.updated',
+      hotelId: message.hotelId,
+      conversationId: message.conversationId,
     });
   }
 }

@@ -1,13 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { OutboxJobRepository } from '../prisma/mongo/repositories/outbox.repository';
-import { WHATSAPP_SEND_JOB, sendOrderingKey } from './jobs';
+import { sendJobType, type ChannelName } from './channel.types';
+import { sendOrderingKey } from './jobs';
+import { RealtimeService } from '../realtime/realtime.service';
 
 export interface QueueReplyInput {
   hotelId: string;
   conversationId: string;
+  /** The conversation's channel: decides which send job delivers it. */
+  channel: ChannelName;
   text: string;
   /** A staff reply is attributed to staff so the bot's history stays truthful. */
   role?: 'agent' | 'staff';
@@ -21,31 +25,44 @@ export interface QueueReplyResult {
   created: boolean;
 }
 
+export interface EnqueueInput {
+  hotelId: string;
+  messageId: string;
+  conversationId: string;
+  channel: ChannelName;
+}
+
 /**
- * Stores an agent/staff reply and queues its delivery.
+ * Stores an agent/staff reply and queues its delivery, on any channel.
  *
  * Persist-then-send: the message is durable before Meta is called, so a failed
  * send is retried from the outbox instead of being lost with the request. The
  * send job is keyed on the message id, making the queue idempotent.
  */
 @Injectable()
-export class WhatsAppOutboundService {
+export class ChannelOutboundService {
   constructor(
     private readonly messages: MessageRepository,
     private readonly conversations: ConversationRepository,
     private readonly jobs: OutboxJobRepository,
+    @Optional() private readonly realtime?: RealtimeService,
   ) {}
 
   async queue(input: QueueReplyInput): Promise<QueueReplyResult> {
     const role = input.role ?? 'agent';
     const clientMessageId = input.clientMessageId?.trim() || null;
+    const target = {
+      hotelId: input.hotelId,
+      conversationId: input.conversationId,
+      channel: input.channel,
+    };
 
     if (clientMessageId) {
       const existing = await this.findExisting(input.conversationId, clientMessageId, role);
       if (existing) {
         // The first request may have stored the message and died before
         // enqueueing it; the job key makes this a no-op when it did not.
-        await this.enqueue(input.hotelId, existing.id, input.conversationId);
+        await this.enqueue({ ...target, messageId: existing.id });
         return { messageId: existing.id, created: false };
       }
     }
@@ -72,7 +89,7 @@ export class WhatsAppOutboundService {
       if (clientMessageId && isUniqueViolation(error)) {
         const existing = await this.findExisting(input.conversationId, clientMessageId, role);
         if (existing) {
-          await this.enqueue(input.hotelId, existing.id, input.conversationId);
+          await this.enqueue({ ...target, messageId: existing.id });
           return { messageId: existing.id, created: false };
         }
       }
@@ -88,17 +105,23 @@ export class WhatsAppOutboundService {
       createdAt,
     });
 
-    await this.enqueue(input.hotelId, id, input.conversationId);
+    await this.enqueue({ ...target, messageId: id });
+    this.realtime?.publish({
+      type: 'message.created',
+      hotelId: input.hotelId,
+      conversationId: input.conversationId,
+    });
     return { messageId: id, created: true };
   }
 
   /** Queues an already-stored message (the turn service stores its own reply). */
-  async enqueue(hotelId: string, messageId: string, conversationId?: string): Promise<void> {
+  async enqueue(input: EnqueueInput): Promise<void> {
+    const type = sendJobType(input.channel);
     await this.jobs.enqueue({
-      type: WHATSAPP_SEND_JOB,
-      payload: { hotelId, messageId },
-      idempotencyKey: `${WHATSAPP_SEND_JOB}:${messageId}`,
-      orderingKey: conversationId ? sendOrderingKey(conversationId) : null,
+      type,
+      payload: { hotelId: input.hotelId, messageId: input.messageId },
+      idempotencyKey: `${type}:${input.messageId}`,
+      orderingKey: sendOrderingKey(input.conversationId),
     });
   }
 

@@ -5,11 +5,16 @@ import { HotelSecretRepository } from './hotel-secret.repository';
 import { LeadRepository } from './lead.repository';
 import { MessageRepository } from './message.repository';
 import { InquiryRepository } from './inquiry.repository';
-import { MemberRepository, OrganizationRepository } from './organization.repository';
+import {
+  MemberRepository,
+  OrganizationRepository,
+  UserRepository,
+} from './organization.repository';
 import {
   AuditLogRepository,
   KnowledgeGapRepository,
   WebhookEventRepository,
+  DemoRequestRepository,
 } from './ops.repository';
 import { EmailOutboxRepository, OutboxJobRepository } from './outbox.repository';
 
@@ -18,6 +23,7 @@ const REPOSITORIES = [
   HotelSecretRepository,
   OrganizationRepository,
   MemberRepository,
+  UserRepository,
   ConversationRepository,
   MessageRepository,
   LeadRepository,
@@ -27,6 +33,7 @@ const REPOSITORIES = [
   WebhookEventRepository,
   KnowledgeGapRepository,
   AuditLogRepository,
+  DemoRequestRepository,
 ];
 
 /**

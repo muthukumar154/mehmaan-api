@@ -1,9 +1,11 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import type { z } from 'zod';
+import { ChannelAdapterRegistry } from '../channels/adapter.registry';
+import { ChannelInboundService } from '../channels/inbound.service';
+import { ChannelSendService } from '../channels/send.service';
 import { PermanentJobError } from '../jobs/errors';
 import { JobDispatcherRegistry } from '../jobs/dispatcher.registry';
-import { WhatsAppInboundService } from './inbound.service';
-import { WhatsAppSendService } from './send.service';
+import { WhatsAppChannelAdapter } from './adapter';
 import { WhatsAppStatusService } from './status.service';
 import {
   WHATSAPP_INBOUND_JOB,
@@ -12,10 +14,11 @@ import {
   inboundJobSchema,
   sendJobSchema,
   statusJobSchema,
+  toInboundTurn,
 } from './jobs';
 
 /**
- * Registers the WhatsApp job types with the global worker.
+ * Registers the WhatsApp adapter and job types.
  *
  * Payloads are validated on the way in: a job drafted by an older deploy (or a
  * malformed row) fails permanently and visibly instead of half-processing.
@@ -26,14 +29,18 @@ export class WhatsAppJobDispatcher implements OnModuleInit {
 
   constructor(
     private readonly registry: JobDispatcherRegistry,
-    private readonly inbound: WhatsAppInboundService,
-    private readonly send: WhatsAppSendService,
+    private readonly adapters: ChannelAdapterRegistry,
+    private readonly adapter: WhatsAppChannelAdapter,
+    private readonly inbound: ChannelInboundService,
+    private readonly send: ChannelSendService,
     private readonly status: WhatsAppStatusService,
   ) {}
 
   onModuleInit(): void {
+    this.adapters.register(this.adapter);
+
     this.registry.register(WHATSAPP_INBOUND_JOB, (payload) =>
-      this.inbound.handle(parseJob(inboundJobSchema, payload, WHATSAPP_INBOUND_JOB)),
+      this.inbound.handle(toInboundTurn(parseJob(inboundJobSchema, payload, WHATSAPP_INBOUND_JOB))),
     );
 
     this.registry.register(WHATSAPP_SEND_JOB, (payload) =>
@@ -48,7 +55,7 @@ export class WhatsAppJobDispatcher implements OnModuleInit {
   }
 }
 
-function parseJob<T>(schema: z.ZodType<T>, payload: unknown, type: string): T {
+export function parseJob<T>(schema: z.ZodType<T>, payload: unknown, type: string): T {
   const result = schema.safeParse(payload);
   if (!result.success) {
     throw new PermanentJobError(

@@ -25,7 +25,7 @@ import {
   whatsappStatusEventId,
 } from './jobs';
 import { parseWhatsappWebhook } from './payload';
-import { verifyHandshakeToken, verifyWhatsAppSignature } from './signature';
+import { verifyHandshakeToken, verifyMetaSignature } from './signature';
 
 /**
  * WhatsApp Cloud API webhook.
@@ -78,7 +78,7 @@ export class WhatsAppWebhookController {
     }
 
     const signature = request.header('x-hub-signature-256') ?? undefined;
-    if (!verifyWhatsAppSignature({ rawBody: request.rawBody, header: signature, appSecret })) {
+    if (!verifyMetaSignature({ rawBody: request.rawBody, header: signature, appSecret })) {
       throw new UnauthorizedException('Invalid webhook signature.');
     }
 

@@ -118,6 +118,8 @@ export class IngestionService {
         version,
         metadata: {
           ...(input.metadata ?? {}),
+          // Kept so staff can edit the source later; chunks alone lose formatting.
+          body,
           contentHash,
           chunkCount: chunks.length,
           embeddingProvider: this.embeddings.provider,
