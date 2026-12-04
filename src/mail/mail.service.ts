@@ -110,7 +110,15 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     try {
       const due = await this.outbox.listDue(10);
       for (const email of due) {
-        await this.send(email);
+        // One unusable row must not wedge the batch: a poison email would
+        // otherwise stay due and be retried ahead of every later message.
+        try {
+          await this.send(email);
+        } catch (error) {
+          this.logger.error(
+            `Email ${email.id} could not be processed: ${(error as Error).message}`,
+          );
+        }
       }
     } catch (error) {
       this.logger.error(`Email poll failed: ${(error as Error).message}`);
@@ -132,12 +140,12 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
       return;
     }
 
-    const rendered =
-      email.templateId === 'inquiry-ready'
-        ? renderInquiryEmail(parsed.data)
-        : { subject: email.subject, text: '', html: '' };
-
     try {
+      const rendered =
+        email.templateId === 'inquiry-ready'
+          ? renderInquiryEmail(parsed.data)
+          : { subject: email.subject, text: '', html: '' };
+
       await this.transport().sendMail({
         from: this.config.smtp.from,
         to: email.to.join(', '),
