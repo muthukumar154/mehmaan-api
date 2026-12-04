@@ -17,6 +17,8 @@ export const PERMISSIONS = [
   'conversation:reply',
   'lead:read',
   'lead:manage',
+  'inquiry:read',
+  'inquiry:manage',
   'member:manage',
   'platform:manage',
 ] as const;
@@ -51,6 +53,8 @@ const OWNER_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'conversation:reply',
   'lead:read',
   'lead:manage',
+  'inquiry:read',
+  'inquiry:manage',
   'member:manage',
 ]);
 
@@ -60,6 +64,7 @@ const STAFF_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'conversation:read',
   'conversation:reply',
   'lead:read',
+  'inquiry:read',
 ]);
 
 /** Permissions granted by a hotel-level role, ignoring platform admin. */

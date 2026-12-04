@@ -11,13 +11,17 @@ import {
   Query,
 } from '@nestjs/common';
 import { z } from 'zod';
-import type { Hotel, KnowledgeGap, Lead } from '../generated/prisma-mongo';
+import type { Hotel, Inquiry, KnowledgeGap, Lead } from '../generated/prisma-mongo';
 import { CurrentActor, CurrentHotel } from '../auth/current-user.decorator';
 import { HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { IngestionService } from '../knowledge/ingestion.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
+import {
+  INQUIRY_STATUSES,
+  InquiryRepository,
+} from '../prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../prisma/mongo/repositories/lead.repository';
 import {
   AuditLogRepository,
@@ -33,6 +37,18 @@ const leadsQuerySchema = z.object({
 });
 
 const leadPatchSchema = z.object({ status: z.enum(LEAD_STATUSES) });
+
+const inquiriesQuerySchema = z.object({
+  status: z.enum(INQUIRY_STATUSES).optional(),
+  take: z.coerce.number().int().min(1).max(200).optional(),
+});
+
+/**
+ * Staff move an enquiry after they have spoken to the guest. `collecting` and
+ * `waiting_user` stay system-driven: setting them by hand would claim the guest
+ * is mid-conversation when they are not.
+ */
+const inquiryPatchSchema = z.object({ status: z.enum(['quoted', 'won', 'lost']) });
 
 const gapsQuerySchema = z.object({
   status: z.enum(['open', 'answered', 'dismissed']).optional(),
@@ -55,6 +71,7 @@ export class InsightsController {
   constructor(
     private readonly conversations: ConversationRepository,
     private readonly leads: LeadRepository,
+    private readonly inquiries: InquiryRepository,
     private readonly gaps: KnowledgeGapRepository,
     private readonly hotels: HotelRepository,
     private readonly ingestion: IngestionService,
@@ -66,13 +83,15 @@ export class InsightsController {
   @HotelScoped()
   async overview(@CurrentHotel() hotel: Hotel) {
     const since = new Date(Date.now() - 24 * 3600_000);
-    const [conversations, leadsByStatus, openGaps, recentGaps, recentLeads] = await Promise.all([
-      this.conversations.overviewCounts(hotel.id, since),
-      this.leads.countByStatus(hotel.id),
-      this.gaps.countOpen(hotel.id),
-      this.gaps.listForHotel(hotel.id, { status: 'open', take: 5 }),
-      this.leads.listForHotel(hotel.id, { take: 5 }),
-    ]);
+    const [conversations, leadsByStatus, inquiriesByStatus, openGaps, recentGaps, recentLeads] =
+      await Promise.all([
+        this.conversations.overviewCounts(hotel.id, since),
+        this.leads.countByStatus(hotel.id),
+        this.inquiries.countByStatus(hotel.id),
+        this.gaps.countOpen(hotel.id),
+        this.gaps.listForHotel(hotel.id, { status: 'open', take: 5 }),
+        this.leads.listForHotel(hotel.id, { take: 5 }),
+      ]);
 
     return {
       conversations,
@@ -80,11 +99,68 @@ export class InsightsController {
         total: Object.values(leadsByStatus).reduce((sum, count) => sum + count, 0),
         byStatus: leadsByStatus,
       },
+      inquiries: {
+        open:
+          (inquiriesByStatus.collecting ?? 0) +
+          (inquiriesByStatus.waiting_user ?? 0) +
+          (inquiriesByStatus.quoted ?? 0),
+        byStatus: inquiriesByStatus,
+      },
       gaps: { open: openGaps },
       recentGaps: recentGaps.map(toGap),
       recentLeads: recentLeads.map(toLead),
       knowledge: { version: hotel.kbVersion, lastIngestedAt: hotel.lastIngestedAt },
     };
+  }
+
+  @Get('inquiries')
+  @RequirePermission('inquiry:read')
+  @HotelScoped()
+  async listInquiries(@CurrentHotel() hotel: Hotel, @Query() query: Record<string, unknown>) {
+    const parsed = inquiriesQuerySchema.safeParse(query);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message);
+    const [inquiries, byStatus] = await Promise.all([
+      this.inquiries.listForHotel(hotel.id, {
+        ...(parsed.data.status ? { status: parsed.data.status } : {}),
+        take: parsed.data.take ?? 100,
+      }),
+      this.inquiries.countByStatus(hotel.id),
+    ]);
+    return { inquiries: inquiries.map(toInquiry), byStatus };
+  }
+
+  @Patch('inquiries/:id')
+  @RequirePermission('inquiry:manage')
+  @HotelScoped()
+  async updateInquiry(
+    @CurrentHotel() hotel: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    const parsed = inquiryPatchSchema.safeParse(body);
+    if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message);
+
+    const inquiry = await this.inquiries.findById(id);
+    if (!inquiry || inquiry.hotelId !== hotel.id) throw new NotFoundException('Enquiry not found.');
+
+    const updated = await this.inquiries.transition({
+      inquiryId: inquiry.id,
+      toStatus: parsed.data.status,
+      actorType: 'staff',
+      actorId: actor.userId,
+    });
+    if (!updated) throw new NotFoundException('Enquiry not found.');
+
+    await this.audit.record({
+      hotelId: hotel.id,
+      actorUserId: actor.userId,
+      action: 'inquiry.status',
+      targetType: 'inquiry',
+      targetId: inquiry.id,
+      metadata: { from: inquiry.status, to: parsed.data.status },
+    });
+    return { inquiry: toInquiry(updated) };
   }
 
   @Get('leads')
@@ -231,5 +307,41 @@ function toGap(gap: KnowledgeGap) {
     conversationId: gap.conversationId,
     lastAskedAt: gap.lastAskedAt,
     createdAt: gap.createdAt,
+  };
+}
+
+/**
+ * The enquiry as the inbox needs it: what the guest asked for, who they are,
+ * and where to answer. Rate fields are present only for staff who quoted
+ * through a provider; the bot never writes them.
+ */
+function toInquiry(inquiry: Inquiry) {
+  return {
+    id: inquiry.id,
+    conversationId: inquiry.conversationId,
+    leadId: inquiry.leadId,
+    status: inquiry.status,
+    stay: {
+      checkIn: inquiry.stay.checkIn,
+      checkOut: inquiry.stay.checkOut,
+      adults: inquiry.stay.adults,
+      children: inquiry.stay.children,
+      rooms: inquiry.stay.rooms,
+    },
+    room: inquiry.room
+      ? {
+          name: inquiry.room.name,
+          nightlyRate: inquiry.room.nightlyRate,
+          currency: inquiry.room.currency,
+        }
+      : null,
+    guest: {
+      name: inquiry.guest?.name ?? null,
+      phone: inquiry.guest?.phone ?? null,
+      email: inquiry.guest?.email ?? null,
+    },
+    notes: inquiry.notes,
+    createdAt: inquiry.createdAt,
+    updatedAt: inquiry.updatedAt,
   };
 }
