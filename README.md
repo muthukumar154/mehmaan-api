@@ -4,9 +4,9 @@ Conversational sales agent for hotels. NestJS 11 API with two databases:
 MongoDB Atlas for application data, Supabase Postgres + pgvector for the
 knowledge base.
 
-This is the `mehmaan-api/` half of a two-app repository. The staff workspace and
-the marketing site live in [`../mehmaan-web`](../mehmaan-web), which talks to
-this API from the browser with the Better Auth session cookie.
+The staff workspace and the marketing site are a separate app,
+[`muthukumar154/mehmaan-web`](https://github.com/muthukumar154/mehmaan-web). It
+talks to this API from the browser with the Better Auth session cookie.
 
 ## Stack
 
@@ -31,7 +31,6 @@ this API from the browser with the Better Auth session cookie.
 ## Setup
 
 ```bash
-cd mehmaan-api
 pnpm install
 cp .env.example .env          # then fill in the connection strings
 pnpm db:generate              # generate both Prisma clients
@@ -41,9 +40,9 @@ pnpm db:indexes               # re-create the TTL and nested-field indexes
 pnpm start:dev
 ```
 
-Then start the workspace in a second terminal with `cd mehmaan-web && pnpm dev`
-(port 3001). `CORS_ORIGIN` in this app's `.env` must list that origin, or the
-browser session cookie is rejected on every request.
+Then start the workspace from its own checkout with `pnpm dev` (port 3001).
+`CORS_ORIGIN` in this app's `.env` must list that origin, or the browser session
+cookie is rejected on every request.
 
 `GET /api/health` reports each dependency as `up`, `down` or `not_configured`.
 It also reports `jobs` (pending/running/failed counts, how late the oldest due
@@ -106,37 +105,34 @@ fails with P2031.
 ## Layout
 
 ```
-mehmaan-api/
-  src/
-    config/         typed env schema + accessors
-    prisma/         dual Prisma services, clients and Mongo repositories
-    auth/           Better Auth setup, policy, guards, decorators
-    hotels/         hotel endpoints, defaults, encrypted credential service
-    agent/          prompt assembly, reply orchestration, public chat
-    conversation/   channel-agnostic guest turn pipeline
-    channels/       adapter registry, inbound/outbound/send services, splitting
-    whatsapp/       WhatsApp adapter, webhook, payload parser, status callbacks
-    instagram/      Instagram adapter, webhook, Graph transport, token expiry
-    conversations/  staff inbox (list, detail, reply, assign, resolve)
-    insights/       overview, leads, knowledge gaps, admin and public endpoints
-    realtime/       in-process pub/sub + SSE for the inbox
-    jobs/           outbox worker, dispatcher registry, job errors
-    knowledge/      chunking, embeddings-backed ingestion, hybrid retrieval
-    llm/            model client, structured output, embeddings, HTTP resilience
-    health/         dependency health endpoint
-    observability/  Langfuse client
-    common/         crypto, intents, phone and text helpers, Zod pipe
-  prisma/
-    mongo/          app-data schema
-    kb/             knowledge-base schema + SQL DDL
-  scripts/
-    db/             schema apply + TTL index scripts
-    admin/          promotion, Meta webhook setup, hotel credentials
-    eval/           eval runner and cases
-    seed/           pilot hotel seed
-    spike/          one-off verification scripts
-mehmaan-web/        Next.js workspace, marketing site and embed widget
-brand/              source logos and icons
+src/
+  config/         typed env schema + accessors
+  prisma/         dual Prisma services, clients and Mongo repositories
+  auth/           Better Auth setup, policy, guards, decorators
+  hotels/         hotel endpoints, defaults, encrypted credential service
+  agent/          prompt assembly, reply orchestration, public chat
+  conversation/   channel-agnostic guest turn pipeline
+  channels/       adapter registry, inbound/outbound/send services, splitting
+  whatsapp/       WhatsApp adapter, webhook, payload parser, status callbacks
+  instagram/      Instagram adapter, webhook, Graph transport, token expiry
+  conversations/  staff inbox (list, detail, reply, assign, resolve)
+  insights/       overview, leads, knowledge gaps, admin and public endpoints
+  realtime/       in-process pub/sub + SSE for the inbox
+  jobs/           outbox worker, dispatcher registry, job errors
+  knowledge/      chunking, embeddings-backed ingestion, hybrid retrieval
+  llm/            model client, structured output, embeddings, HTTP resilience
+  health/         dependency health endpoint
+  observability/  Langfuse client
+  common/         crypto, intents, phone and text helpers, Zod pipe
+prisma/
+  mongo/          app-data schema
+  kb/             knowledge-base schema + SQL DDL
+scripts/
+  db/             schema apply + TTL index scripts
+  admin/          promotion, Meta webhook setup, hotel credentials
+  eval/           eval runner and cases
+  seed/           pilot hotel seed
+  spike/          one-off verification scripts
 ```
 
 ## API (week 1)
@@ -527,7 +523,8 @@ Committed after Week 4, before booking.
 - [x] Public endpoints for the embed widget and the demo form (rate-limited,
       with a `website` honeypot)
 - [x] Realtime SSE stream for the inbox, single-instance by design
-- [x] Next.js workspace in `../mehmaan-web`: marketing site, sign-in, overview,
+- [x] Next.js workspace in the separate `mehmaan-web` repository: marketing
+      site, sign-in, overview,
       live inbox, leads, knowledge base, guest questions, settings, admin
       console and the embeddable chat widget
 - [x] Eval cases `workspace`, `instagram-flow` and `instagram-webhook`; 18/18
