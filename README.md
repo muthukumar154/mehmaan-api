@@ -4,6 +4,10 @@ Conversational sales agent for hotels. NestJS 11 API with two databases:
 MongoDB Atlas for application data, Supabase Postgres + pgvector for the
 knowledge base.
 
+This is the `mehmaan-api/` half of a two-app repository. The staff workspace and
+the marketing site live in [`../mehmaan-web`](../mehmaan-web), which talks to
+this API from the browser with the Better Auth session cookie.
+
 ## Stack
 
 | Area | Choice |
@@ -27,12 +31,19 @@ knowledge base.
 ## Setup
 
 ```bash
+cd mehmaan-api
 pnpm install
 cp .env.example .env          # then fill in the connection strings
 pnpm db:generate              # generate both Prisma clients
 pnpm kb:apply-schema          # apply the KB DDL (pgvector, HNSW, FTS, trigram)
+pnpm db:push:mongo            # sync Mongo collections and declarative indexes
+pnpm db:indexes               # re-create the TTL and nested-field indexes
 pnpm start:dev
 ```
+
+Then start the workspace in a second terminal with `cd mehmaan-web && pnpm dev`
+(port 3001). `CORS_ORIGIN` in this app's `.env` must list that origin, or the
+browser session cookie is rejected on every request.
 
 `GET /api/health` reports each dependency as `up`, `down` or `not_configured`.
 It also reports `jobs` (pending/running/failed counts, how late the oldest due
@@ -83,6 +94,10 @@ fails with P2031.
 | `pnpm admin:promote <email> [demote]` | Grant or revoke platform-admin rights |
 | `pnpm wa:set-secret <slug>` | Store a hotel's encrypted WhatsApp token + phone number id |
 | `pnpm wa:check <slug>` | Confirm the stored token works against Meta |
+| `pnpm wa:webhook` | Register the WhatsApp callback URL with Meta, subscribe `messages`, then probe it |
+| `pnpm ig:set-secret <slug>` | Store a hotel's Instagram account id + encrypted token and subscribe the account |
+| `pnpm ig:check <slug>` | Confirm the stored Instagram token, account and webhook subscription |
+| `pnpm ig:webhook` | Register the Instagram callback URL with Meta and subscribe `instagram` |
 | `pnpm qa:whatsapp [slug]` | End-to-end WhatsApp readiness check (skips without credentials) |
 | `pnpm seed:pilot` | Seed a hotel, organization and owner login |
 | `pnpm seed:pilot-kb` | Ingest the fictional Pilot Hotel knowledge base (re-runnable) |
@@ -91,31 +106,37 @@ fails with P2031.
 ## Layout
 
 ```
-src/
-  config/         typed env schema + accessors
-  prisma/         dual Prisma services and clients
-  auth/           Better Auth setup, policy, guards, decorators
-  hotels/         hotel read endpoints + encrypted credential service
-  agent/          prompt assembly, reply orchestration, public chat
-  conversation/   channel-agnostic guest turn pipeline
-  whatsapp/       webhook, payload parser, transport, inbound/send jobs
-  conversations/  staff inbox (list, detail, reply, resolve)
-  jobs/           outbox worker, dispatcher registry, job errors
-  knowledge/      chunking, embeddings-backed ingestion, hybrid retrieval
-  llm/            model client, structured output, embeddings, HTTP resilience
-  health/         dependency health endpoint
-  observability/  Langfuse client
-  common/         crypto, intents, text helpers, Zod pipe
-prisma/
-  mongo/          app-data schema
-  kb/             knowledge-base schema + SQL DDL
-scripts/
-  db/             schema apply + TTL index scripts
-  admin/          platform-admin promotion
-  eval/           eval runner and cases
-  seed/           pilot hotel seed
-  spike/          one-off verification scripts
-.opencode/agents/ backend, frontend, database, tester profiles
+mehmaan-api/
+  src/
+    config/         typed env schema + accessors
+    prisma/         dual Prisma services, clients and Mongo repositories
+    auth/           Better Auth setup, policy, guards, decorators
+    hotels/         hotel endpoints, defaults, encrypted credential service
+    agent/          prompt assembly, reply orchestration, public chat
+    conversation/   channel-agnostic guest turn pipeline
+    channels/       adapter registry, inbound/outbound/send services, splitting
+    whatsapp/       WhatsApp adapter, webhook, payload parser, status callbacks
+    instagram/      Instagram adapter, webhook, Graph transport, token expiry
+    conversations/  staff inbox (list, detail, reply, assign, resolve)
+    insights/       overview, leads, knowledge gaps, admin and public endpoints
+    realtime/       in-process pub/sub + SSE for the inbox
+    jobs/           outbox worker, dispatcher registry, job errors
+    knowledge/      chunking, embeddings-backed ingestion, hybrid retrieval
+    llm/            model client, structured output, embeddings, HTTP resilience
+    health/         dependency health endpoint
+    observability/  Langfuse client
+    common/         crypto, intents, phone and text helpers, Zod pipe
+  prisma/
+    mongo/          app-data schema
+    kb/             knowledge-base schema + SQL DDL
+  scripts/
+    db/             schema apply + TTL index scripts
+    admin/          promotion, Meta webhook setup, hotel credentials
+    eval/           eval runner and cases
+    seed/           pilot hotel seed
+    spike/          one-off verification scripts
+mehmaan-web/        Next.js workspace, marketing site and embed widget
+brand/              source logos and icons
 ```
 
 ## API (week 1)
@@ -269,6 +290,79 @@ so a retry returns 409 `{ "code": "not_retryable" }` rather than racing it. Retr
 re-sends the same stored message; if Meta accepted a send but the response was
 lost, a manual retry can duplicate that message.
 
+## API (channels)
+
+WhatsApp and Instagram share one pipeline. A provider webhook only authenticates,
+records a `WebhookEvent` and enqueues an inbound job; the worker converts it to a
+`ChannelInboundTurn`, the turn service produces a reply, and a send job is handed
+to that channel's adapter. Adding a channel means implementing `ChannelAdapter`
+(routing target, send, optional profile lookup), registering it with
+`ChannelAdapterRegistry` and registering its job handlers — the conversation and
+jobs layers stay untouched.
+
+| Route | Permission | Notes |
+|---|---|---|
+| `GET /api/webhooks/instagram` | public | Meta subscription handshake (`INSTAGRAM_VERIFY_TOKEN`) |
+| `POST /api/webhooks/instagram` | public + HMAC | DMs, story replies, echoes and delivery events |
+
+Routing is by provider id, never by guesswork: WhatsApp resolves
+`metadata.phone_number_id` to `hotel.channel.whatsappPhoneNumberId`, Instagram
+resolves `entry[].id` to `hotel.channel.instagramAccountId`. An unregistered id is
+recorded as `unroutable`, acknowledged with 200 and answered with silence, so Meta
+stops retrying a message that can never be delivered.
+
+Instagram specifics:
+
+- Signatures use the Meta app secret (`META_APP_SECRET`, else
+  `WHATSAPP_APP_SECRET`), because Instagram Unified Login lives on the same app as
+  WhatsApp. The same app id suppresses our own echoes, so a reply sent from the
+  phone is stored once instead of being answered again.
+- Replies split at 1,000 characters (WhatsApp allows 4,096), preferring paragraph,
+  sentence, then word boundaries, and never producing a sliver under a third of
+  the limit. Splitting is deterministic, so a retried send resumes at the first
+  part not yet delivered instead of repeating the whole reply.
+- Story replies, reactions and read receipts are stored without a reply.
+- Access tokens last about 60 days. A checker every 12 hours records the expiry and
+  warns at 10 days or fewer; refreshing needs `business_management`, which the app
+  does not request, so an expired token is re-provisioned with `pnpm ig:set-secret`.
+
+## API (workspace)
+
+Everything the staff workspace needs, scoped to one hotel unless noted.
+
+| Route | Permission | Notes |
+|---|---|---|
+| `PATCH /api/hotels/:slug` | `hotel:manage` | profile, contact, persona and channel toggles |
+| `GET /api/hotels/:slug/channels` | `hotel:read` | channel health; never returns a token |
+| `GET /api/hotels/:slug/members` | `hotel:read` | owners and staff with their roles |
+| `POST /api/hotels/:slug/members` | `member:manage` | link an existing account or create one |
+| `DELETE /api/hotels/:slug/members/:id` | `member:manage` | refuses `self` and `last_owner` |
+| `GET /api/hotels/:slug/overview` | `conversation:read` | conversation counts, channel mix, open leads, unanswered gaps |
+| `GET /api/hotels/:slug/leads?status=&q=` | `lead:read` | pipeline list |
+| `PATCH /api/hotels/:slug/leads/:id` | `lead:manage` | move a lead through the pipeline |
+| `GET /api/hotels/:slug/gaps` | `kb:read` | questions the assistant could not answer |
+| `POST /api/hotels/:slug/gaps/:id/answer` | `kb:manage` | ingest the answer into the KB, then close the gap |
+| `POST /api/hotels/:slug/gaps/:id/dismiss` | `kb:manage` | close without adding knowledge |
+| `GET /api/admin/overview` | `platform:manage` | every hotel, demo requests, queue health |
+| `POST /api/admin/hotels` | `platform:manage` | create a hotel with its organization |
+| `GET /api/admin/demo-requests` | `platform:manage` | landing-page requests |
+| `PATCH /api/admin/demo-requests/:id` | `platform:manage` | status only |
+| `GET /api/public/hotels/:slug` | public | name and greeting for the embed widget |
+| `POST /api/public/demo-requests` | public | rate-limited, with a `website` honeypot field |
+
+## Realtime
+
+`GET /api/hotels/:slug/events` is a server-sent event stream (`conversation:read` +
+hotel scope, with a `ping` every 25 seconds so proxies keep it open). Events are
+notifications, not payloads: the browser refetches through the ordinary
+permission-checked endpoints, so the stream cannot leak a message the caller may
+not read.
+
+The bus is in-process, which is correct only while the API runs as a single
+instance with the job worker beside it. A second replica would notify only its own
+SSE clients; moving to more than one instance needs a shared channel (Mongo change
+streams or Redis) first.
+
 ## Conventions
 
 - MongoDB access goes through `src/prisma/mongo` repositories; controllers and
@@ -417,4 +511,44 @@ tunnel URL changes on every restart, so the callback must be updated each time.
 
 Verify without a phone: `GET <APP_BASE_URL>/api/webhooks/whatsapp` with the right
 `hub.verify_token` echoes `hub.challenge`; with a wrong one it returns 403.
+
+## Channels, workspace and web app
+
+Committed after Week 4, before booking.
+
+- [x] Channel abstraction: `src/channels` owns inbound, outbound and send;
+      WhatsApp is one adapter (`src/whatsapp`), Instagram another (`src/instagram`)
+- [x] Instagram: signed webhook, Graph transport, DM/story/echo parsing,
+      1,000-character splitting, per-hotel token in `hotel_secrets`, expiry
+      checker every 12 hours with a 10-day warning
+- [x] Hotel workspace API: settings, channel health, team members, overview,
+      leads, and knowledge gaps whose answer is ingested into the KB
+- [x] Admin console API: every hotel, hotel creation, demo requests, queue health
+- [x] Public endpoints for the embed widget and the demo form (rate-limited,
+      with a `website` honeypot)
+- [x] Realtime SSE stream for the inbox, single-instance by design
+- [x] Next.js workspace in `../mehmaan-web`: marketing site, sign-in, overview,
+      live inbox, leads, knowledge base, guest questions, settings, admin
+      console and the embeddable chat widget
+- [x] Eval cases `workspace`, `instagram-flow` and `instagram-webhook`; 18/18
+      passing, and both apps typecheck, lint and build
+
+### Run the live Instagram loop
+
+The Instagram account must be a professional account linked to a Facebook Page,
+and the Meta app needs `instagram_business_manage_messages` with Advanced Access
+before anyone outside the app's testers can DM it. Then:
+
+```powershell
+pnpm ig:set-secret pilot-hotel          # picks the token's assigned account
+pnpm ig:check pilot-hotel
+pnpm ig:webhook --url https://<tunnel>  # callback /api/webhooks/instagram, `instagram` object
+```
+
+`ig:set-secret` also subscribes the account to the app's `messages` field, which
+is a per-account step separate from the app-level subscription. Send a DM from a
+tester account and follow the same `WebhookEvent → OutboxJob → Conversation →
+send → status` trail as WhatsApp. A DM that produces no reply at all, with a 401
+in the API log, means the app secret used for the HMAC does not belong to the app
+that owns the Instagram webhook.
 

@@ -4,7 +4,7 @@ coverage/
 .env
 .env.*
 !.env.example
-src/generated/
+**/src/generated/
 *.log
 .DS_Store
 .runtime/
