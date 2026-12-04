@@ -1,3 +1,4 @@
+import { evalMongoTarget } from './env';
 import { chunkingCase } from './cases/chunking';
 import { cryptoCase } from './cases/crypto';
 import { fusionCase } from './cases/fusion';
@@ -44,6 +45,7 @@ const CASES: EvalCase[] = [
 ];
 
 async function main(): Promise<void> {
+  console.log(`eval database: ${evalMongoTarget()}\n`);
   const filter = process.argv[2];
   const selected =
     !filter || filter === '--all'

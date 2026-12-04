@@ -359,6 +359,32 @@ instance with the job worker beside it. A second replica would notify only its o
 SSE clients; moving to more than one instance needs a shared channel (Mongo change
 streams or Redis) first.
 
+## Evals
+
+```bash
+pnpm eval:db:sync    # once per cluster, and after any Mongo schema change
+pnpm eval:all
+```
+
+Evals run against a sibling database (`mehmaan_eval`, or whatever
+`EVAL_MONGODB_URL` points at), never the app database. `scripts/eval/env.ts` is
+preloaded with `-r` and rewrites `MONGODB_URL` before any Prisma client exists.
+This matters because the suite creates real outbox jobs: run against the app
+database, the dev worker drains them after the eval has deleted its hotel, and
+`/api/health` then reports `degraded` with `credentials_missing` failures no
+guest ever caused.
+
+`eval:db:sync` applies the same collections, declarative indexes and raw indexes
+(TTL, nested fields, the partial unique index on client message ids) to the eval
+database. The suite asserts that partial index in the database rather than
+trusting the schema file, so a fresh cluster needs one sync before the first
+`eval:all`. The eval database is disposable: drop `mehmaan_eval` at any time and
+sync again.
+
+The knowledge base is shared with development. Evals write under their own
+synthetic `hotelId` and retrieval is hotel-scoped, so a cleanup that fails cannot
+leak into a real answer.
+
 ## Conventions
 
 - MongoDB access goes through `src/prisma/mongo` repositories; controllers and
