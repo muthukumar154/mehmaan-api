@@ -1,4 +1,5 @@
 import { evalMongoTarget } from './env';
+import { bookingCase } from './cases/booking';
 import { chunkingCase } from './cases/chunking';
 import { cryptoCase } from './cases/crypto';
 import { fusionCase } from './cases/fusion';
@@ -35,6 +36,7 @@ const CASES: EvalCase[] = [
   promptCase,
   structuredCase,
   replyFlowCase,
+  bookingCase,
   staffInboxCase,
   whatsappWebhookCase,
   whatsappFlowCase,

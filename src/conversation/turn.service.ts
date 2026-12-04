@@ -9,6 +9,8 @@ import { ConversationRepository } from '../prisma/mongo/repositories/conversatio
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { buildReplyPrompt, type PromptTurn } from '../agent/prompt';
 import { replyDecisionSchema, type ReplyDecision } from '../agent/reply.schema';
+import { BookingService, type BookingCapture } from '../booking/booking.service';
+import { todayIn } from '../booking/stay';
 
 /**
  * One agent turn, independent of the channel that delivered it.
@@ -47,6 +49,8 @@ export interface TurnResult {
   model: string;
   /** True when the escalation is caused by a missing answer, not a complaint. */
   knowledgeGapWorthy: boolean;
+  /** Set when this turn recorded or extended a stay enquiry. */
+  inquiryId: string | null;
   timings: { retrievalMs: number; modelMs: number; totalMs: number };
 }
 
@@ -61,6 +65,7 @@ export class ConversationTurnService {
     private readonly messages: MessageRepository,
     private readonly retrieval: RetrievalService,
     private readonly models: ModelService,
+    private readonly bookings: BookingService,
   ) {}
 
   async run(input: TurnInput): Promise<TurnResult> {
@@ -100,6 +105,7 @@ export class ConversationTurnService {
       message: input.text,
       locale: input.locale,
       maxReplyChars: input.maxReplyChars,
+      stay: fresh?.context?.stay ?? null,
     });
 
     const modelStarted = performance.now();
@@ -127,6 +133,24 @@ export class ConversationTurnService {
     const reply = sanitizeReply(decision.reply);
     const safeReply = reply || 'I will confirm this with the hotel team and get back to you.';
 
+    // Record the stay before the reply is stored, so the outbound payload can
+    // carry the inquiry id. A booking failure must never cost the guest their
+    // answer, so it is logged and the turn continues.
+    let capture: BookingCapture | null = null;
+    try {
+      capture = await this.bookings.capture({
+        hotel,
+        conversation: fresh ?? conversation,
+        slots: decision.booking ?? null,
+        intent: decision.intent,
+        today: todayIn(hotel.timezone),
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Inquiry capture failed for conversation ${conversation.id}: ${(error as Error).message}`,
+      );
+    }
+
     const outboundId = randomUUID().replace(/-/g, '');
     const createdAt = new Date();
 
@@ -141,6 +165,16 @@ export class ConversationTurnService {
       degraded,
       sources: chunks,
       overrides: overrides.map((override) => override.id),
+      inquiry: capture
+        ? {
+            id: capture.inquiryId,
+            status: capture.status,
+            missing: capture.missing,
+            stay: { ...capture.stay },
+            room: capture.roomName,
+            created: capture.created,
+          }
+        : null,
     };
 
     await this.messages.create({
@@ -166,7 +200,13 @@ export class ConversationTurnService {
       createdAt,
     });
 
-    await this.updateContext(conversation.id, conversation.context, decision, degraded);
+    await this.updateContext(
+      conversation.id,
+      fresh?.context ?? conversation.context,
+      decision,
+      degraded,
+      capture,
+    );
 
     if (decision.needsHuman) {
       await this.conversations.setHandoff(conversation.id, {
@@ -189,6 +229,7 @@ export class ConversationTurnService {
       // The knowledge gap is a business signal, not part of the reply: it is
       // recorded only when the assistant escalated because it did not know.
       knowledgeGapWorthy: isKnowledgeGap(decision, matchedChunks),
+      inquiryId: capture?.inquiryId ?? null,
       timings: {
         retrievalMs,
         modelMs,
@@ -208,19 +249,21 @@ export class ConversationTurnService {
     previous: ConversationContext | null,
     decision: ReplyDecision,
     degraded: string[],
+    capture: BookingCapture | null,
   ): Promise<void> {
     try {
-      const pendingFields =
-        previous?.pendingFields ??
-        (degraded.includes('retrieval_unavailable') ? ['knowledge_check'] : []);
+      const pendingFields = capture
+        ? capture.missing
+        : (previous?.pendingFields ??
+          (degraded.includes('retrieval_unavailable') ? ['knowledge_check'] : []));
 
       await this.conversations.update(conversationId, {
         context: {
           intent: decision.intent,
-          stage: decision.needsHuman ? 'handoff' : 'discovery',
+          stage: decision.needsHuman ? 'handoff' : capture ? 'booking' : 'discovery',
           pendingFields,
-          selectedRoom: previous?.selectedRoom ?? null,
-          stay: previous?.stay ?? null,
+          selectedRoom: capture?.roomName ?? previous?.selectedRoom ?? null,
+          stay: capture?.stay ?? previous?.stay ?? null,
           lastAskedAt: decision.askedQuestion ? new Date() : null,
         },
       });

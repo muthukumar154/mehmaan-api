@@ -22,7 +22,15 @@ export class InquiryRepository {
     return this.client.inquiry.findUnique({ where: { id } });
   }
 
-  create(input: {
+  /** Most recent inquiry for a conversation, open or not. */
+  findLatestByConversation(conversationId: string): Promise<Inquiry | null> {
+    return this.client.inquiry.findFirst({
+      where: { conversationId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async create(input: {
     hotelId: string;
     leadId: string;
     conversationId?: string | null;
@@ -36,7 +44,7 @@ export class InquiryRepository {
     } | null;
     guest?: { name?: string | null; phone?: string | null; email?: string | null } | null;
   }): Promise<Inquiry> {
-    return this.client.inquiry.create({
+    const inquiry = await this.client.inquiry.create({
       data: {
         id: randomUUID().replace(/-/g, ''),
         hotelId: input.hotelId,
@@ -67,6 +75,71 @@ export class InquiryRepository {
                 name: input.guest.name ?? null,
                 phone: input.guest.phone ?? null,
                 email: input.guest.email ?? null,
+              },
+            }
+          : {}),
+      },
+    });
+
+    await this.client.inquiryEvent.create({
+      data: {
+        id: randomUUID().replace(/-/g, ''),
+        hotelId: inquiry.hotelId,
+        inquiryId: inquiry.id,
+        type: 'created',
+        fromStatus: null,
+        toStatus: inquiry.status,
+        actorType: 'system',
+      },
+    });
+
+    return inquiry;
+  }
+
+  /**
+   * Merges newly collected details into an existing inquiry.
+   *
+   * Composite values are written whole on MongoDB, so unset room fields are
+   * carried over explicitly instead of being erased by the update.
+   */
+  async updateStay(
+    inquiryId: string,
+    input: {
+      stay: InquiryStayInput;
+      roomName?: string | null;
+      guest?: { name?: string | null; phone?: string | null; email?: string | null } | null;
+    },
+  ): Promise<Inquiry | null> {
+    const current = await this.findById(inquiryId);
+    if (!current) return null;
+
+    return this.client.inquiry.update({
+      where: { id: inquiryId },
+      data: {
+        stay: {
+          checkIn: input.stay.checkIn ?? null,
+          checkOut: input.stay.checkOut ?? null,
+          adults: input.stay.adults ?? null,
+          children: input.stay.children ?? null,
+          rooms: input.stay.rooms ?? null,
+        },
+        ...(input.roomName
+          ? {
+              room: {
+                providerRoomId: current.room?.providerRoomId ?? null,
+                name: input.roomName,
+                ratePlanId: current.room?.ratePlanId ?? null,
+                nightlyRate: current.room?.nightlyRate ?? null,
+                currency: current.room?.currency ?? null,
+              },
+            }
+          : {}),
+        ...(input.guest
+          ? {
+              guest: {
+                name: input.guest.name ?? current.guest?.name ?? null,
+                phone: input.guest.phone ?? current.guest?.phone ?? null,
+                email: input.guest.email ?? current.guest?.email ?? null,
               },
             }
           : {}),

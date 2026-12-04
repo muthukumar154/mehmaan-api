@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BookingModule } from '../booking/booking.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { LlmModule } from '../llm/llm.module';
 import { ConversationTurnService } from './turn.service';
@@ -8,7 +9,7 @@ import { ConversationTurnService } from './turn.service';
  * channel import this module rather than reaching for the agent directly.
  */
 @Module({
-  imports: [LlmModule, KnowledgeModule],
+  imports: [LlmModule, KnowledgeModule, BookingModule],
   providers: [ConversationTurnService],
   exports: [ConversationTurnService],
 })

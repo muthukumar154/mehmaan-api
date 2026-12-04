@@ -14,6 +14,7 @@ import { ConversationTurnService } from '../../../src/conversation/turn.service'
 import { ConversationsController } from '../../../src/conversations/conversations.controller';
 import { ConversationRepository } from '../../../src/prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.repository';
+import { InquiryRepository } from '../../../src/prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
 import {
@@ -33,6 +34,7 @@ import { ChannelAdapterRegistry } from '../../../src/channels/adapter.registry';
 import { ChannelInboundService } from '../../../src/channels/inbound.service';
 import { ChannelOutboundService } from '../../../src/channels/outbound.service';
 import { ChannelSendService } from '../../../src/channels/send.service';
+import { BookingService } from '../../../src/booking/booking.service';
 import { WhatsAppChannelAdapter } from '../../../src/whatsapp/adapter';
 import {
   WHATSAPP_SEND_JOB,
@@ -161,7 +163,13 @@ export const whatsappFlowCase = {
     const audit = new AuditLogRepository();
     const jobs = new OutboxJobRepository();
 
-    const turns = new ConversationTurnService(conversations, messages, retrieval, models);
+    const turns = new ConversationTurnService(
+      conversations,
+      messages,
+      retrieval,
+      models,
+      new BookingService(new InquiryRepository(), conversations, leads),
+    );
     const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const transport = new FakeTransport();
     // Credentials are provisioned and decrypted elsewhere; the eval only needs

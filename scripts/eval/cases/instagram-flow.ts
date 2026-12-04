@@ -11,6 +11,7 @@ import { ConversationTurnService } from '../../../src/conversation/turn.service'
 import { ConversationsController } from '../../../src/conversations/conversations.controller';
 import { ConversationRepository } from '../../../src/prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.repository';
+import { InquiryRepository } from '../../../src/prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
 import {
@@ -33,6 +34,7 @@ import { ChannelInboundService } from '../../../src/channels/inbound.service';
 import { ChannelOutboundService } from '../../../src/channels/outbound.service';
 import { ChannelSendService } from '../../../src/channels/send.service';
 import { sendJobSchema } from '../../../src/channels/jobs';
+import { BookingService } from '../../../src/booking/booking.service';
 import { InstagramChannelAdapter } from '../../../src/instagram/adapter';
 import {
   INSTAGRAM_SEND_JOB,
@@ -134,7 +136,13 @@ export const instagramFlowCase = {
     const leads = new LeadRepository();
     const jobs = new OutboxJobRepository();
 
-    const turns = new ConversationTurnService(conversations, messages, retrieval, models);
+    const turns = new ConversationTurnService(
+      conversations,
+      messages,
+      retrieval,
+      models,
+      new BookingService(new InquiryRepository(), conversations, leads),
+    );
     const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const transport = new FakeInstagramTransport();
     const secrets = {

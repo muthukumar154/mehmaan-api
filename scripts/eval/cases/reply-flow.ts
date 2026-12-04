@@ -9,10 +9,13 @@ import { EmbeddingsService } from '../../../src/llm/embeddings.service';
 import { ModelService } from '../../../src/llm/model.service';
 import { ConversationRepository } from '../../../src/prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.repository';
+import { InquiryRepository } from '../../../src/prisma/mongo/repositories/inquiry.repository';
+import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
 import { OrganizationRepository } from '../../../src/prisma/mongo/repositories/organization.repository';
 import { mongoClient } from '../../../src/prisma/mongo.client';
 import { ReplyService } from '../../../src/agent/reply.service';
+import { BookingService } from '../../../src/booking/booking.service';
 import { ConversationTurnService } from '../../../src/conversation/turn.service';
 import { assert, assertEqual } from '../assert';
 
@@ -98,7 +101,13 @@ export const replyFlowCase = {
       hotels,
       conversations,
       messages,
-      new ConversationTurnService(conversations, messages, retrieval, models),
+      new ConversationTurnService(
+        conversations,
+        messages,
+        retrieval,
+        models,
+        new BookingService(new InquiryRepository(), conversations, new LeadRepository()),
+      ),
     );
 
     const stamp = Date.now();

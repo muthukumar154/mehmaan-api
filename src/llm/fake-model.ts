@@ -81,7 +81,10 @@ function latestGuestMessage(messages: CompletionRequest['messages']): string {
 function firstNotice(system: string): string | null {
   const header = system.indexOf('CURRENT HOTEL NOTICES');
   if (header < 0) return null;
-  const line = /^-\s+([^:]{2,80}):\s+(.+)$/m.exec(system.slice(header));
+  // The notice block ends at the first blank line. Reading further would let a
+  // bullet from an instruction section be mistaken for a live notice.
+  const block = system.slice(header).split('\n\n')[0];
+  const line = /^-\s+([^:]{2,80}):\s+(.+)$/m.exec(block);
   if (!line) return null;
   return `${line[1].trim()}: ${line[2].trim()}`;
 }

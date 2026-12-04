@@ -1,4 +1,5 @@
 import { REPLY_INTENTS } from '../common/intents';
+import { describeStay, missingBookingFields, todayIn, type StaySlots } from '../booking/stay';
 import type { ChatMessage } from '../llm/model.service';
 
 /**
@@ -42,6 +43,8 @@ export interface ReplyPromptInput {
   locale?: string | null;
   guestName?: string | null;
   now?: Date;
+  /** Stay details already collected for this conversation. */
+  stay?: StaySlots | null;
   /** Hard length budget for channels with short messages (Instagram DMs). */
   maxReplyChars?: number | null;
 }
@@ -63,6 +66,10 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
   const persona = hotel.persona;
   const locale = normalizeLocale(input.locale, persona);
   const city = hotel.address?.city?.trim();
+  const now = input.now ?? new Date();
+  const today = todayIn(hotel.timezone, now);
+  const staySummary = describeStay(input.stay);
+  const stillNeeded = input.stay ? missingBookingFields(input.stay) : null;
 
   const history = input.history
     .filter((turn) => typeof turn.text === 'string' && turn.text.trim())
@@ -77,9 +84,7 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
     `You are ${persona.agentName}, the front-desk sales assistant for ${hotel.name}${
       city ? ` in ${city}` : ''
     }. You reply to guests on chat. Your tone is ${persona.tone}.`,
-    `Current time at the hotel: ${formatNow(input.now ?? new Date(), hotel.timezone)} (${
-      hotel.timezone
-    }).`,
+    `Current time at the hotel: ${formatNow(now, hotel.timezone)} (${hotel.timezone}).`,
     ...(input.guestName ? [`The guest's name is ${input.guestName}.`] : []),
     `Reply language: ${LOCALE_NAMES[locale] ?? locale}. Always mirror the language and script of the guest's latest message, even if the knowledge base is in English.`,
     '',
@@ -102,6 +107,16 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
     '9. Never ask for card numbers, passwords, or ID documents in chat.',
     '10. If the guest only greets you, greet them back and ask how you can help.',
     '',
+    'BOOKING',
+    '- A stay request is intent "booking", including Hinglish such as "room chahiye" or "12 se 14 Jan".',
+    `- Put only details the guest actually stated into "booking"; never guess. Today at the hotel is ${today}.`,
+    '- Dates are YYYY-MM-DD and must be today or later, with check-out after check-in. With no year, use the next occurrence on or after today.',
+    '- Collect in this order, at most one question per reply: check-in date, check-out date, adults, rooms.',
+    '- Name a room type only if the guest named one that appears in the knowledge base.',
+    '- Never confirm availability, hold a room, or quote a price. Say the hotel team will confirm.',
+    ...(staySummary ? [`- Already known: ${staySummary}.`] : []),
+    ...(stillNeeded?.length ? [`- Still needed: ${stillNeeded.join(', ')}.`] : []),
+    '',
     'OUTPUT',
     'Reply with exactly one JSON object and nothing else:',
     '{',
@@ -110,7 +125,8 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
     '  "confidence": 0.0,',
     '  "needsHuman": false,',
     '  "handoffReason": null,',
-    '  "askedQuestion": null',
+    '  "askedQuestion": null,',
+    '  "booking": { "checkIn": null, "checkOut": null, "adults": null, "children": null, "rooms": null, "roomType": null }',
     '}',
     'confidence is your certainty that the reply is correct from the provided material.',
     '',
