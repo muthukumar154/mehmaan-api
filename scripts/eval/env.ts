@@ -61,6 +61,13 @@ function main(): void {
     throw new Error('Refusing to run evals with NODE_ENV=production');
   }
 
+  // Loading .env above makes real keys visible, and the eval cases were written
+  // against the deterministic model and embedder. Pin both before any
+  // ConfigService or Prisma client exists so a developer's keys can never turn a
+  // deterministic assertion into a network call.
+  process.env.LLM_PROVIDER = 'fake';
+  process.env.EMBEDDING_PROVIDER = 'fake';
+
   const override = process.env.EVAL_MONGODB_URL?.trim();
   if (override) {
     process.env.MONGODB_URL = override;

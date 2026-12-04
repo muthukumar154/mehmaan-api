@@ -109,9 +109,13 @@ export class EmbeddingsService {
       );
     }
 
-    this.logger.warn(
-      'OPENAI_API_KEY is not set — using deterministic fake embeddings (lexical only).',
-    );
+    if (configured === 'fake') {
+      this.logger.log('EMBEDDING_PROVIDER=fake — using deterministic fake embeddings.');
+    } else {
+      this.logger.warn(
+        'OPENAI_API_KEY is not set — using deterministic fake embeddings (lexical only).',
+      );
+    }
     this.resolved = 'fake';
     return this.resolved;
   }
