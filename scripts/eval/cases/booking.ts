@@ -301,6 +301,21 @@ export const bookingCase = {
         reply: 'Let me take the dates again.',
         booking: { checkIn: '2020-01-01' },
       }),
+      // The guest moves the stay after it was complete.
+      decision({
+        reply: 'Moved it. The team will confirm the new dates.',
+        booking: { checkIn: addDays(today, 40), checkOut: addDays(today, 43) },
+      }),
+      // A guest edit after staff quoted must not reopen the enquiry.
+      decision({
+        reply: 'Noted, one child. The team will include them in the quote.',
+        booking: { children: 1 },
+      }),
+      // "I want to book" with no slots still opens an enquiry to collect into.
+      decision({
+        reply: 'Happy to help. What dates are you thinking of?',
+        booking: {},
+      }),
     ]);
 
     const replies = new ReplyService(
@@ -446,8 +461,72 @@ export const bookingCase = {
       conversation = await conversations.findById(first.conversationId);
       assertEqual(conversation?.context?.stay?.checkIn, checkIn, 'context stays consistent');
 
+      // ── Revising a complete stay updates it without paging the desk again ──
+      const revisedIn = addDays(today, 40);
+      const revisedOut = addDays(today, 43);
+      await replies.handle({
+        hotelSlug: slug,
+        message: 'please move it a week later',
+        sessionId: first.sessionId,
+      });
+      inquiry = await inquiries.findById(inquiryId);
+      assertEqual(inquiry?.status, 'waiting_user', 'a revision stays awaiting confirmation');
+      assertEqual(inquiry?.stay.checkIn, revisedIn, 'revision stored');
+      assertEqual(inquiry?.stay.checkOut, revisedOut, 'revision checkout stored');
+      assertEqual(
+        await mongoClient.emailOutbox.count({ where: { hotelId: hotel.id } }),
+        1,
+        'a revision does not email the desk a second time',
+      );
+
+      // ── Staff quote wins over a later guest edit ─────────────────────────────
+      await inquiries.transition({
+        inquiryId,
+        toStatus: 'quoted',
+        actorType: 'staff',
+        actorId: 'eval-staff',
+      });
+      await replies.handle({
+        hotelSlug: slug,
+        message: 'we will bring one child too',
+        sessionId: first.sessionId,
+      });
+      inquiry = await inquiries.findById(inquiryId);
+      assertEqual(inquiry?.status, 'quoted', 'a guest edit does not reopen a quoted enquiry');
+      assertEqual(inquiry?.stay.children, 1, 'the edit is still recorded on the enquiry');
+      assertEqual(
+        await mongoClient.emailOutbox.count({ where: { hotelId: hotel.id } }),
+        1,
+        'a quoted enquiry sends no extra email',
+      );
+
+      // ── A booking intent with no details opens one empty enquiry ─────────────
+      const keen = await replies.handle({ hotelSlug: slug, message: 'I want to book a room' });
+      const keenConversation = await conversations.findById(keen.conversationId);
+      const keenInquiry = keenConversation?.inquiryId
+        ? await inquiries.findById(keenConversation.inquiryId)
+        : null;
+      assert(keenInquiry, 'booking intent alone opens an enquiry to collect into');
+      assertEqual(keenInquiry?.status, 'collecting', 'nothing to confirm yet');
+      assertEqual(
+        missingBookingFields({
+          checkIn: keenInquiry?.stay.checkIn ?? null,
+          checkOut: keenInquiry?.stay.checkOut ?? null,
+          adults: keenInquiry?.stay.adults ?? null,
+          children: keenInquiry?.stay.children ?? null,
+          rooms: keenInquiry?.stay.rooms ?? null,
+        }).length,
+        4,
+        'all four stay fields are still missing',
+      );
+      assertEqual(
+        await mongoClient.emailOutbox.count({ where: { hotelId: hotel.id } }),
+        1,
+        'an empty enquiry sends no email',
+      );
+
       console.log(
-        '  slots, inquiry lifecycle, provider seam, prompt contract and no-price rule verified',
+        '  slots, inquiry lifecycle, revisions, provider seam, prompt contract and no-price rule verified',
       );
     } finally {
       await mongoClient.inquiryEvent.deleteMany({ where: { hotelId: hotel.id } });
