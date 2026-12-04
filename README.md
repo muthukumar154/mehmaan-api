@@ -575,3 +575,35 @@ send → status` trail as WhatsApp. A DM that produces no reply at all, with a 4
 in the API log, means the app secret used for the HMAC does not belong to the app
 that owns the Instagram webhook.
 
+
+## Conversational booking (enquiry-only)
+
+The assistant captures the stay as the guest talks: dates, adults, children,
+rooms and a room name when they name one. It never prices, confirms availability
+or holds a room. Until a booking provider is connected, the only outcome is an
+enquiry for the front desk.
+
+- One enquiry per conversation. A guest adding "2 rooms" two messages later
+  extends the same record instead of creating a second one.
+- Slots merge field by field: an unusable value (a past date, `checkin` after
+  `checkout`) is dropped and reported, never repaired into a guess.
+- When every required slot is present the enquiry moves `collecting` ?
+  `waiting_user`, and the front desk gets one email with the stay, the guest and
+  the channel. The guest is not emailed: WhatsApp and Instagram expose no
+  address, and collecting one in chat is out of scope before DPDP.
+- Email is insert-then-send through `email_outbox` under the idempotency key
+  `inquiry-ready:<inquiryId>`. A retried turn cannot notify twice, and a crashed
+  send leaves a due row. A separate poll drains the table, so SMTP problems
+  never delay the guest's reply.
+- With no `SMTP_*` values the rows queue and nothing is sent; the conversation
+  path is unaffected. Fill `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`
+  and `SMTP_FROM` to turn delivery on.
+- Staff see the enquiry in the web app's **Enquiries** page and can mark it
+  `quoted`, `won` or `lost`. `collecting` and `waiting_user` are system states.
+- `src/booking/provider.ts` is the Djubo seam. It defines `ProviderHandle` and an
+  enquiry-only implementation, and it deliberately ignores a `djubo` label on the
+  hotel: a type is not a credential. No Djubo token is stored yet, and `canQuote`
+  stays false, so no rate can leave the bot.
+
+The `booking` eval covers the slot rules, the lifecycle, the email wording and
+the provider seam. `workspace` covers the enquiry list and status moves.

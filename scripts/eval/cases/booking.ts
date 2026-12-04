@@ -22,6 +22,7 @@ import {
   todayIn,
   type StaySlots,
 } from '../../../src/booking/stay';
+import { canQuote, providerFor, stayRequest } from '../../../src/booking/provider';
 import { ConversationTurnService } from '../../../src/conversation/turn.service';
 import { ConversationRepository } from '../../../src/prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.repository';
@@ -197,6 +198,32 @@ export const bookingCase = {
     assert(
       describeStay(filled) === '12 Jan 2027 to 14 Jan 2027, 2 adults, 1 room',
       `stay summary: ${describeStay(filled)}`,
+    );
+
+    // ── Provider seam: nothing quotes without a real connection ──────────────
+    const djuboHotel = {
+      provider: { type: 'djubo', defaultRoomId: null, showPrices: true },
+    };
+    const provider = providerFor(djuboHotel);
+    assertEqual(provider.type, 'none', 'a djubo label alone selects no adapter');
+    assertEqual(provider.connected, false, 'no provider connection without credentials');
+    assertEqual(
+      await provider.requestQuote({
+        checkIn: '2027-01-12',
+        checkOut: '2027-01-14',
+        adults: 2,
+        children: null,
+        rooms: 1,
+        roomName: 'Deluxe Room',
+      }),
+      null,
+      'enquiry-only never invents a quote',
+    );
+    assert(!canQuote(djuboHotel), 'no rate may be quoted pre-integration');
+    assertEqual(
+      stayRequest({ ...filled, checkOut: null }, 'Deluxe Room'),
+      null,
+      'a partial stay cannot be sent to a provider',
     );
 
     // ── Prompt contract ──────────────────────────────────────────────────────
@@ -419,7 +446,9 @@ export const bookingCase = {
       conversation = await conversations.findById(first.conversationId);
       assertEqual(conversation?.context?.stay?.checkIn, checkIn, 'context stays consistent');
 
-      console.log('  slots, inquiry lifecycle, prompt contract and no-price rule verified');
+      console.log(
+        '  slots, inquiry lifecycle, provider seam, prompt contract and no-price rule verified',
+      );
     } finally {
       await mongoClient.inquiryEvent.deleteMany({ where: { hotelId: hotel.id } });
       await mongoClient.emailOutbox.deleteMany({ where: { hotelId: hotel.id } });

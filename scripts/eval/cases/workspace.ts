@@ -323,7 +323,9 @@ export const workspaceCase = {
       const createdMembers = await members.listByOrg(createdHotel.organizationId);
       assertEqual(createdMembers[0]?.role, 'owner', 'owner membership created');
 
-      console.log('  settings, team, leads, enquiries, gaps, public routes and admin console verified');
+      console.log(
+        '  settings, team, leads, enquiries, gaps, public routes and admin console verified',
+      );
     } finally {
       const createdHotel = await hotels.findBySlug(createdSlug);
       for (const id of [hotel.id, other.id, createdHotel?.id].filter(Boolean) as string[]) {
