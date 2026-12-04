@@ -113,6 +113,29 @@ export class ConfigService {
     return clean(this.env.HOTEL_CONFIG_ENCRYPTION_KEY);
   }
 
+  // ── Email ────────────────────────────────────────────────────────────────
+  /** False when any of host/user/pass/from is missing; mail stays queued. */
+  get isSmtpConfigured(): boolean {
+    return Boolean(
+      clean(this.env.SMTP_HOST) &&
+      clean(this.env.SMTP_USER) &&
+      clean(this.env.SMTP_PASS) &&
+      clean(this.env.SMTP_FROM),
+    );
+  }
+
+  get smtp() {
+    return {
+      host: clean(this.env.SMTP_HOST) ?? '',
+      port: this.env.SMTP_PORT,
+      // Implicit TLS on 465, STARTTLS on 587.
+      secure: this.env.SMTP_PORT === 465,
+      user: clean(this.env.SMTP_USER) ?? '',
+      pass: clean(this.env.SMTP_PASS) ?? '',
+      from: clean(this.env.SMTP_FROM) ?? '',
+    };
+  }
+
   // ── WhatsApp ───────────────────────────────────────────────────────
   get whatsappAppSecret(): string | undefined {
     return clean(this.env.WHATSAPP_APP_SECRET);

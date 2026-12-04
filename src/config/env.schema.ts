@@ -29,6 +29,14 @@ export const envSchema = z.object({
 
   HOTEL_CONFIG_ENCRYPTION_KEY: z.string().optional(),
 
+  // Outbound email (front-desk enquiry notifications). Missing values leave
+  // the queue intact rather than failing a guest turn.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
+
   // WhatsApp Cloud API. The app secret signs webhooks and the verify token
   // answers Meta's subscription handshake; both are app-wide, not per hotel.
   // Per-hotel access tokens live encrypted in `hotel_secrets`.

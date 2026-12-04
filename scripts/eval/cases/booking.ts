@@ -9,6 +9,8 @@ import type {
 } from '../../../src/llm/model.service';
 import { KnowledgeRepository } from '../../../src/knowledge/knowledge.repository';
 import { RetrievalService } from '../../../src/knowledge/retrieval.service';
+import { MailService } from '../../../src/mail/mail.service';
+import { inquiryEmailSchema, renderInquiryEmail } from '../../../src/mail/inquiry-email';
 import { ReplyService } from '../../../src/agent/reply.service';
 import { buildReplyPrompt } from '../../../src/agent/prompt';
 import { BookingService } from '../../../src/booking/booking.service';
@@ -26,6 +28,7 @@ import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.re
 import { InquiryRepository } from '../../../src/prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
+import { EmailOutboxRepository } from '../../../src/prisma/mongo/repositories/outbox.repository';
 import { OrganizationRepository } from '../../../src/prisma/mongo/repositories/organization.repository';
 import { mongoClient } from '../../../src/prisma/mongo.client';
 import { assert, assertEqual } from '../assert';
@@ -141,7 +144,9 @@ export const bookingCase = {
     const inquiries = new InquiryRepository();
     const knowledge = new KnowledgeRepository();
     const retrieval = new RetrievalService(knowledge, new EmbeddingsService(config));
-    const bookings = new BookingService(inquiries, conversations, leads);
+    const emails = new EmailOutboxRepository();
+    const mail = new MailService(config, emails);
+    const bookings = new BookingService(inquiries, conversations, leads, mail);
 
     // ── Pure slot rules ──────────────────────────────────────────────────────
     const today = todayIn('Asia/Kolkata');
@@ -245,6 +250,7 @@ export const bookingCase = {
       slug,
       name: 'Booking Eval Hotel',
       ...HOTEL_DEFAULTS,
+      contact: { ...HOTEL_DEFAULTS.contact, email: 'front-desk@booking-eval.test' },
     });
 
     const checkIn = addDays(today, 30);
@@ -326,6 +332,11 @@ export const bookingCase = {
         'rooms',
         'payload carries what is missing',
       );
+      assertEqual(
+        await mongoClient.emailOutbox.count({ where: { hotelId: hotel.id } }),
+        0,
+        'an incomplete enquiry does not email the front desk yet',
+      );
 
       // ── Second turn completes the slots ────────────────────────────────────
       const second = await replies.handle({
@@ -349,6 +360,33 @@ export const bookingCase = {
       const all = await inquiries.listForHotel(hotel.id);
       assertEqual(all.length, 1, 'exactly one inquiry for the conversation');
 
+      // ── The front desk is told exactly once, in plain words ────────────────
+      const email = await mongoClient.emailOutbox.findUnique({
+        where: { idempotencyKey: `inquiry-ready:${inquiryId}` },
+      });
+      assert(email, 'front desk notified when the stay is complete');
+      assertEqual(email.to.join(','), 'front-desk@booking-eval.test', 'hotel contact address');
+      assertEqual(email.templateId, 'inquiry-ready', 'stable template id');
+      assert(
+        email.subject.includes('New stay enquiry'),
+        `subject names the enquiry: ${email.subject}`,
+      );
+      assert(
+        email.subject.includes('12 Jan 2027') || email.subject.includes('to'),
+        `subject carries the dates: ${email.subject}`,
+      );
+      const rendered = renderInquiryEmail(inquiryEmailSchema.parse(email.payload));
+      assert(rendered.text.includes('No price has been quoted'), 'email repeats the no-price rule');
+      assert(rendered.text.includes('2 rooms'), 'email carries the room count');
+      assert(rendered.text.includes('2 adults'), 'email carries the guest count');
+      assert(
+        rendered.text.includes('WhatsApp') ||
+          rendered.text.includes('website chat') ||
+          rendered.text.includes('web'),
+        'email names the channel',
+      );
+      assert(rendered.html.includes('<table'), 'html body is structured');
+
       // ── A repeat adds no new inquiry and no duplicate transition ───────────
       await replies.handle({
         hotelSlug: slug,
@@ -360,6 +398,11 @@ export const bookingCase = {
       });
       assertEqual(events.length, 1, 'one waiting_user transition only');
       assertEqual((await inquiries.listForHotel(hotel.id)).length, 1, 'still one inquiry');
+      assertEqual(
+        await mongoClient.emailOutbox.count({ where: { hotelId: hotel.id } }),
+        1,
+        'one notification only, however often the guest repeats the stay',
+      );
 
       // ── A mangled date leaves the stored stay intact ───────────────────────
       const fourth = await replies.handle({
@@ -379,6 +422,7 @@ export const bookingCase = {
       console.log('  slots, inquiry lifecycle, prompt contract and no-price rule verified');
     } finally {
       await mongoClient.inquiryEvent.deleteMany({ where: { hotelId: hotel.id } });
+      await mongoClient.emailOutbox.deleteMany({ where: { hotelId: hotel.id } });
       await mongoClient.inquiry.deleteMany({ where: { hotelId: hotel.id } });
       await mongoClient.message.deleteMany({ where: { hotelId: hotel.id } });
       await mongoClient.conversation.deleteMany({ where: { hotelId: hotel.id } });

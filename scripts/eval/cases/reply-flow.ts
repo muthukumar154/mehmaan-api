@@ -13,9 +13,11 @@ import { InquiryRepository } from '../../../src/prisma/mongo/repositories/inquir
 import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
 import { OrganizationRepository } from '../../../src/prisma/mongo/repositories/organization.repository';
+import { EmailOutboxRepository } from '../../../src/prisma/mongo/repositories/outbox.repository';
 import { mongoClient } from '../../../src/prisma/mongo.client';
 import { ReplyService } from '../../../src/agent/reply.service';
 import { BookingService } from '../../../src/booking/booking.service';
+import { MailService } from '../../../src/mail/mail.service';
 import { ConversationTurnService } from '../../../src/conversation/turn.service';
 import { assert, assertEqual } from '../assert';
 
@@ -106,7 +108,12 @@ export const replyFlowCase = {
         messages,
         retrieval,
         models,
-        new BookingService(new InquiryRepository(), conversations, new LeadRepository()),
+        new BookingService(
+          new InquiryRepository(),
+          conversations,
+          new LeadRepository(),
+          new MailService(config, new EmailOutboxRepository()),
+        ),
       ),
     );
 

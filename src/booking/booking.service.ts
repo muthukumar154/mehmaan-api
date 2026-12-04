@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Conversation, Hotel, Inquiry } from '../generated/prisma-mongo';
+import { MailService } from '../mail/mail.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { InquiryRepository } from '../prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../prisma/mongo/repositories/lead.repository';
@@ -50,6 +51,7 @@ export class BookingService {
     private readonly inquiries: InquiryRepository,
     private readonly conversations: ConversationRepository,
     private readonly leads: LeadRepository,
+    private readonly mail: MailService,
   ) {}
 
   /**
@@ -116,6 +118,7 @@ export class BookingService {
     // Only the two working statuses move; a quoted or closed inquiry keeps its
     // status even if the guest revises the dates, which is for staff to handle.
     let status = inquiry.status;
+    const previousStatus = status;
     const desired = missing.length ? 'collecting' : 'waiting_user';
     if (status === 'collecting' || status === 'waiting_user') {
       if (status !== desired) {
@@ -132,6 +135,12 @@ export class BookingService {
       }
     }
 
+    // The enquiry is only worth an email once it is complete: the first turn of
+    // "room chahiye" would otherwise page the front desk with no dates at all.
+    if (status === 'waiting_user' && previousStatus !== 'waiting_user') {
+      await this.notify(hotel, conversation, inquiry);
+    }
+
     return {
       inquiryId: inquiry.id,
       status,
@@ -141,6 +150,25 @@ export class BookingService {
       rejected,
       created,
     };
+  }
+
+  /**
+   * Emails the front desk. A notification failure is not the guest's problem:
+   * the inquiry is already durable and the row can be re-queued by staff.
+   */
+  private async notify(hotel: Hotel, conversation: Conversation, inquiry: Inquiry): Promise<void> {
+    try {
+      await this.mail.notifyInquiry({
+        hotel,
+        inquiry,
+        channel: conversation.channel,
+        guestUsername: conversation.contact?.username ?? null,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Enquiry email failed for inquiry ${inquiry.id}: ${(error as Error).message}`,
+      );
+    }
   }
 
   private async findLatest(conversation: Conversation): Promise<Inquiry | null> {

@@ -120,9 +120,9 @@ export function describeStay(stay: StaySlots | null | undefined): string | null 
   if (!stay) return null;
   const parts: string[] = [];
   if (stay.checkIn && stay.checkOut)
-    parts.push(`${humanDate(stay.checkIn)} to ${humanDate(stay.checkOut)}`);
-  else if (stay.checkIn) parts.push(`arriving ${humanDate(stay.checkIn)}`);
-  else if (stay.checkOut) parts.push(`leaving ${humanDate(stay.checkOut)}`);
+    parts.push(`${readableDate(stay.checkIn)} to ${readableDate(stay.checkOut)}`);
+  else if (stay.checkIn) parts.push(`arriving ${readableDate(stay.checkIn)}`);
+  else if (stay.checkOut) parts.push(`leaving ${readableDate(stay.checkOut)}`);
   if (stay.adults) parts.push(`${stay.adults} adult${stay.adults === 1 ? '' : 's'}`);
   if (stay.children) parts.push(`${stay.children} child${stay.children === 1 ? '' : 'ren'}`);
   if (stay.rooms) parts.push(`${stay.rooms} room${stay.rooms === 1 ? '' : 's'}`);
@@ -165,7 +165,8 @@ function pickCount(
   return value;
 }
 
-function humanDate(iso: string): string {
+/** "12 Jan 2027" — the same wording the prompt and the email use. */
+export function readableDate(iso: string): string {
   const parsed = new Date(`${iso}T00:00:00Z`);
   if (Number.isNaN(parsed.getTime())) return iso;
   return new Intl.DateTimeFormat('en-GB', {

@@ -1,0 +1,186 @@
+import {
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  type OnApplicationShutdown,
+} from '@nestjs/common';
+import nodemailer, { type Transporter } from 'nodemailer';
+import type { EmailOutbox, Hotel, Inquiry } from '../generated/prisma-mongo';
+import { ConfigService } from '../config/config.service';
+import { EmailOutboxRepository } from '../prisma/mongo/repositories/outbox.repository';
+import { renderInquiryEmail, inquiryEmailSchema, type InquiryEmailData } from './inquiry-email';
+
+/**
+ * Front-desk email, queued through `email_outbox`.
+ *
+ * Insert-then-send: a crash between the inquiry and the message still leaves a
+ * due row, and the unique idempotency key means a retried turn cannot notify
+ * the same hotel twice for the same enquiry. Sending is a separate poll so a
+ * slow or misconfigured SMTP server never delays a guest's reply.
+ */
+@Injectable()
+export class MailService implements OnApplicationBootstrap, OnApplicationShutdown {
+  private readonly logger = new Logger(MailService.name);
+  private readonly transports = new Map<string, Transporter>();
+  private timer?: NodeJS.Timeout;
+  private busy = false;
+
+  constructor(
+    private readonly config: ConfigService,
+    private readonly outbox: EmailOutboxRepository,
+  ) {}
+
+  onApplicationBootstrap(): void {
+    if (!this.config.isSmtpConfigured) {
+      this.logger.warn('SMTP is not configured — enquiry emails will stay queued.');
+      return;
+    }
+    this.timer = setInterval(() => {
+      void this.drain();
+    }, 10_000);
+    this.timer.unref?.();
+  }
+
+  onApplicationShutdown(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+    for (const transport of this.transports.values()) transport.close();
+    this.transports.clear();
+  }
+
+  /**
+   * Queues a notification for the hotel's enquiry inbox.
+   *
+   * Returns null when the hotel has no email address, or when the enquiry is
+   * already queued: both are normal, and neither should fail a turn.
+   */
+  async notifyInquiry(input: {
+    hotel: Hotel;
+    inquiry: Inquiry;
+    channel: string;
+    guestUsername?: string | null;
+    notes?: string | null;
+  }): Promise<EmailOutbox | null> {
+    const to = [input.hotel.contact?.email?.trim()].filter((value): value is string =>
+      Boolean(value),
+    );
+    if (!to.length) {
+      this.logger.warn(`Hotel ${input.hotel.slug} has no contact email; enquiry not emailed.`);
+      return null;
+    }
+
+    const data: InquiryEmailData = {
+      hotelName: input.hotel.name,
+      guest: {
+        name: input.inquiry.guest?.name ?? null,
+        phone: input.inquiry.guest?.phone ?? null,
+        username: input.guestUsername ?? null,
+        email: input.inquiry.guest?.email ?? null,
+      },
+      stay: {
+        checkIn: input.inquiry.stay.checkIn ?? null,
+        checkOut: input.inquiry.stay.checkOut ?? null,
+        adults: input.inquiry.stay.adults ?? null,
+        children: input.inquiry.stay.children ?? null,
+        rooms: input.inquiry.stay.rooms ?? null,
+      },
+      roomName: input.inquiry.room?.name ?? null,
+      channel: input.channel,
+      inboxUrl: `${this.config.appBaseUrl.replace(/\/+$/, '')}/inquiries`,
+      notes: input.notes ?? input.inquiry.notes ?? null,
+    };
+
+    const rendered = renderInquiryEmail(data);
+
+    return this.outbox.enqueue({
+      hotelId: input.hotel.id,
+      to,
+      subject: rendered.subject,
+      templateId: 'inquiry-ready',
+      payload: data,
+      idempotencyKey: `inquiry-ready:${input.inquiry.id}`,
+    });
+  }
+
+  /** Sends due rows. Exposed so an eval or an ops script can drive it directly. */
+  async drain(): Promise<void> {
+    if (this.busy || !this.config.isSmtpConfigured) return;
+    this.busy = true;
+
+    try {
+      const due = await this.outbox.listDue(10);
+      for (const email of due) {
+        await this.send(email);
+      }
+    } catch (error) {
+      this.logger.error(`Email poll failed: ${(error as Error).message}`);
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  private async send(email: EmailOutbox): Promise<void> {
+    const parsed = inquiryEmailSchema.safeParse(email.payload);
+    if (!parsed.success) {
+      await this.outbox.markFailed({
+        id: email.id,
+        error: `invalid_payload: ${parsed.error.issues[0]?.message ?? 'unknown'}`,
+        attempts: 5,
+        nextAttemptAt: new Date(),
+      });
+      this.logger.error(`Email ${email.id} has an unusable payload and was dropped.`);
+      return;
+    }
+
+    const rendered =
+      email.templateId === 'inquiry-ready'
+        ? renderInquiryEmail(parsed.data)
+        : { subject: email.subject, text: '', html: '' };
+
+    try {
+      await this.transport().sendMail({
+        from: this.config.smtp.from,
+        to: email.to.join(', '),
+        subject: rendered.subject,
+        text: rendered.text,
+        html: rendered.html,
+      });
+      await this.outbox.markSent(email.id);
+      this.logger.log(`Sent ${email.templateId} email ${email.id} to ${email.to.join(', ')}`);
+    } catch (error) {
+      const attempts = email.attempts + 1;
+      await this.outbox.markFailed({
+        id: email.id,
+        error: (error as Error).message,
+        attempts,
+        nextAttemptAt: new Date(Date.now() + backoffFor(attempts)),
+      });
+      this.logger.warn(
+        `Email ${email.id} failed (attempt ${attempts}/5): ${(error as Error).message}`,
+      );
+    }
+  }
+
+  /** One transport per host/port/user; connections are pooled by nodemailer. */
+  private transport(): Transporter {
+    const smtp = this.config.smtp;
+    const key = `${smtp.host}:${smtp.port}:${smtp.user}`;
+    let transport = this.transports.get(key);
+    if (!transport) {
+      transport = nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.secure,
+        auth: { user: smtp.user, pass: smtp.pass },
+      });
+      this.transports.set(key, transport);
+    }
+    return transport;
+  }
+}
+
+const BACKOFF_MS = [60_000, 300_000, 900_000, 3_600_000];
+
+function backoffFor(attempts: number): number {
+  return BACKOFF_MS[Math.min(attempts - 1, BACKOFF_MS.length - 1)];
+}

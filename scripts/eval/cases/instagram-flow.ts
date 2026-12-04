@@ -23,7 +23,10 @@ import {
   KnowledgeGapRepository,
   WebhookEventRepository,
 } from '../../../src/prisma/mongo/repositories/ops.repository';
-import { OutboxJobRepository } from '../../../src/prisma/mongo/repositories/outbox.repository';
+import {
+  EmailOutboxRepository,
+  OutboxJobRepository,
+} from '../../../src/prisma/mongo/repositories/outbox.repository';
 import { HotelSecretService } from '../../../src/hotels/hotel-secret.service';
 import { HotelSecretRepository } from '../../../src/prisma/mongo/repositories/hotel-secret.repository';
 import { InstagramTokenExpiryService } from '../../../src/instagram/token-expiry.service';
@@ -35,6 +38,7 @@ import { ChannelOutboundService } from '../../../src/channels/outbound.service';
 import { ChannelSendService } from '../../../src/channels/send.service';
 import { sendJobSchema } from '../../../src/channels/jobs';
 import { BookingService } from '../../../src/booking/booking.service';
+import { MailService } from '../../../src/mail/mail.service';
 import { InstagramChannelAdapter } from '../../../src/instagram/adapter';
 import {
   INSTAGRAM_SEND_JOB,
@@ -141,7 +145,12 @@ export const instagramFlowCase = {
       messages,
       retrieval,
       models,
-      new BookingService(new InquiryRepository(), conversations, leads),
+      new BookingService(
+        new InquiryRepository(),
+        conversations,
+        leads,
+        new MailService(config, new EmailOutboxRepository()),
+      ),
     );
     const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const transport = new FakeInstagramTransport();

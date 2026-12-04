@@ -26,7 +26,10 @@ import {
   KnowledgeGapRepository,
   WebhookEventRepository,
 } from '../../../src/prisma/mongo/repositories/ops.repository';
-import { OutboxJobRepository } from '../../../src/prisma/mongo/repositories/outbox.repository';
+import {
+  EmailOutboxRepository,
+  OutboxJobRepository,
+} from '../../../src/prisma/mongo/repositories/outbox.repository';
 import type { HotelSecretService } from '../../../src/hotels/hotel-secret.service';
 import { WindowClosedError } from '../../../src/jobs/errors';
 import { mongoClient } from '../../../src/prisma/mongo.client';
@@ -35,6 +38,7 @@ import { ChannelInboundService } from '../../../src/channels/inbound.service';
 import { ChannelOutboundService } from '../../../src/channels/outbound.service';
 import { ChannelSendService } from '../../../src/channels/send.service';
 import { BookingService } from '../../../src/booking/booking.service';
+import { MailService } from '../../../src/mail/mail.service';
 import { WhatsAppChannelAdapter } from '../../../src/whatsapp/adapter';
 import {
   WHATSAPP_SEND_JOB,
@@ -168,7 +172,12 @@ export const whatsappFlowCase = {
       messages,
       retrieval,
       models,
-      new BookingService(new InquiryRepository(), conversations, leads),
+      new BookingService(
+        new InquiryRepository(),
+        conversations,
+        leads,
+        new MailService(config, new EmailOutboxRepository()),
+      ),
     );
     const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const transport = new FakeTransport();
