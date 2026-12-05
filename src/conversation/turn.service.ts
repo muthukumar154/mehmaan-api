@@ -10,6 +10,7 @@ import { MessageRepository } from '../prisma/mongo/repositories/message.reposito
 import { buildReplyPrompt, type PromptTurn } from '../agent/prompt';
 import { replyDecisionSchema, type ReplyDecision } from '../agent/reply.schema';
 import { BookingService, type BookingCapture } from '../booking/booking.service';
+import { mergeBookingSlots, type FlowBooking } from '../booking/flow';
 import { todayIn } from '../booking/stay';
 
 /**
@@ -34,6 +35,10 @@ export interface TurnInput {
   clientMessageId?: string | null;
   /** Channels with short messages (Instagram) ask the model to stay under this. */
   maxReplyChars?: number | null;
+  /** True when the channel can render buttons, lists, CTA links or a Flow. */
+  supportsInteractive?: boolean;
+  /** Stay details from a completed WhatsApp Flow; these win over the model. */
+  flowBooking?: FlowBooking | null;
 }
 
 export interface TurnResult {
@@ -105,6 +110,7 @@ export class ConversationTurnService {
       message: input.text,
       locale: input.locale,
       maxReplyChars: input.maxReplyChars,
+      supportsInteractive: input.supportsInteractive,
       stay: fresh?.context?.stay ?? null,
     });
 
@@ -117,7 +123,7 @@ export class ConversationTurnService {
         system: prompt.system,
         messages: prompt.messages,
         schema: replyDecisionSchema,
-        maxTokens: 500,
+        maxTokens: 700,
       });
       completion = structured.completion;
       decision = structured.value;
@@ -136,12 +142,16 @@ export class ConversationTurnService {
     // Record the stay before the reply is stored, so the outbound payload can
     // carry the inquiry id. A booking failure must never cost the guest their
     // answer, so it is logged and the turn continues.
+    // A completed Flow is the guest's own typing: its slots override anything
+    // the model inferred from the surrounding chat.
+    const slots = mergeBookingSlots(decision.booking ?? null, input.flowBooking ?? null);
+
     let capture: BookingCapture | null = null;
     try {
       capture = await this.bookings.capture({
         hotel,
         conversation: fresh ?? conversation,
-        slots: decision.booking ?? null,
+        slots,
         intent: decision.intent,
         today: todayIn(hotel.timezone),
       });
@@ -175,6 +185,11 @@ export class ConversationTurnService {
             created: capture.created,
           }
         : null,
+      // The send job reads these back to plan an interactive message. They are
+      // only proposals; validation happens on the channel's limits.
+      options: decision.options as unknown as Prisma.InputJsonValue,
+      cta: (decision.cta ?? null) as Prisma.InputJsonValue,
+      flow: (decision.flow ?? null) as Prisma.InputJsonValue,
     };
 
     await this.messages.create({

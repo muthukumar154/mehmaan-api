@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { OutboundInteractive } from '../channels/channel.types';
 import { ConfigService } from '../config/config.service';
 
 /**
@@ -22,6 +23,13 @@ export interface SendTextResult {
   providerMessageId: string | null;
 }
 
+export interface SendInteractiveInput {
+  phoneNumberId: string;
+  token: string;
+  to: string;
+  message: OutboundInteractive;
+}
+
 export interface TypingIndicatorInput {
   phoneNumberId: string;
   token: string;
@@ -31,6 +39,8 @@ export interface TypingIndicatorInput {
 
 export interface WhatsAppTransport {
   sendText(input: SendTextInput): Promise<SendTextResult>;
+  /** Sends one interactive message (buttons, list, CTA URL or Flow). */
+  sendInteractive(input: SendInteractiveInput): Promise<SendTextResult>;
   /**
    * Shows the guest a typing indicator (and blue ticks on their message). Meta
    * clears it when our reply lands or after ~25 seconds, whichever comes first.
@@ -81,6 +91,93 @@ interface GraphSendResponse {
   };
 }
 
+/**
+ * Graph API body for one interactive message. Pure so the exact payload can be
+ * asserted without a network call: a wrong button count or row shape is a
+ * rejected send, not a cosmetic bug.
+ */
+export function buildInteractivePayload(
+  to: string,
+  message: OutboundInteractive,
+): Record<string, unknown> {
+  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', to };
+
+  switch (message.kind) {
+    case 'buttons':
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'button',
+          body: { text: message.body },
+          action: {
+            buttons: message.options.map((option) => ({
+              type: 'reply',
+              reply: { id: option.id, title: option.title },
+            })),
+          },
+        },
+      };
+    case 'list':
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'list',
+          body: { text: message.body },
+          action: {
+            button: message.buttonLabel,
+            sections: [
+              {
+                rows: message.options.map((option) => ({
+                  id: option.id,
+                  title: option.title,
+                  ...(option.description ? { description: option.description } : {}),
+                })),
+              },
+            ],
+          },
+        },
+      };
+    case 'cta_url':
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          body: { text: message.body },
+          action: {
+            name: 'cta_url',
+            parameters: { display_text: message.cta.label, url: message.cta.url },
+          },
+        },
+      };
+    case 'flow':
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'flow',
+          body: { text: message.body },
+          action: {
+            name: 'flow',
+            parameters: {
+              flow_message_version: '3',
+              flow_id: message.flow.id,
+              flow_token: message.flow.token,
+              flow_cta: message.flow.cta,
+              flow_action: 'navigate',
+            },
+          },
+        },
+      };
+    default: {
+      const unreachable: never = message;
+      throw new Error(`Unsupported interactive kind: ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
 @Injectable()
 export class CloudApiTransport implements WhatsAppTransport {
   private readonly logger = new Logger(CloudApiTransport.name);
@@ -88,24 +185,42 @@ export class CloudApiTransport implements WhatsAppTransport {
   constructor(private readonly config: ConfigService) {}
 
   async sendText(input: SendTextInput): Promise<SendTextResult> {
-    const url = `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`;
+    return this.post(
+      `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`,
+      input.token,
+      {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: input.to,
+        type: 'text',
+        // Preview URLs let a guest see the link target before tapping it.
+        text: { preview_url: false, body: input.body },
+      },
+    );
+  }
 
+  async sendInteractive(input: SendInteractiveInput): Promise<SendTextResult> {
+    return this.post(
+      `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`,
+      input.token,
+      buildInteractivePayload(input.to, input.message),
+    );
+  }
+
+  private async post(
+    url: string,
+    token: string,
+    body: Record<string, unknown>,
+  ): Promise<SendTextResult> {
     let response: Response;
     try {
       response = await fetch(url, {
         method: 'POST',
         headers: {
-          authorization: `Bearer ${input.token}`,
+          authorization: `Bearer ${token}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: input.to,
-          type: 'text',
-          // Preview URLs let a guest see the link target before tapping it.
-          text: { preview_url: false, body: input.body },
-        }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
       });
     } catch (error) {

@@ -48,9 +48,26 @@ const BODY = JSON.stringify({
                 id: 'wamid.list',
                 timestamp: '1764745202',
                 type: 'interactive',
+                context: { id: 'wamid.out.buttons' },
                 interactive: {
                   type: 'list_reply',
                   list_reply: { id: 'deluxe', title: 'Deluxe room' },
+                },
+              },
+              {
+                from: '919812345678',
+                id: 'wamid.flow',
+                timestamp: '1764745205',
+                type: 'interactive',
+                context: { id: 'wamid.out.flow' },
+                interactive: {
+                  type: 'nfm_reply',
+                  nfm_reply: {
+                    name: 'flow',
+                    body: 'Sent',
+                    response_json:
+                      '{"check_in":"2027-01-12","check_out":"2027-01-14","adults":"2","rooms":1,"room_type":"Deluxe Room"}',
+                  },
                 },
               },
               {
@@ -125,16 +142,17 @@ export const whatsappWebhookCase = {
     // ── Payload normalisation ───────────────────────────────────────────
     const parsed = parseWhatsappWebhook(JSON.parse(BODY));
     assertEqual(parsed.wabaId, 'waba-1', 'waba id extracted');
-    assertEqual(parsed.messages.length, 4, 'text, button, list and media parsed');
+    assertEqual(parsed.messages.length, 5, 'text, button, list, flow and media parsed');
     assertEqual(parsed.ignored, 1, 'reaction ignored');
     assertEqual(parsed.statuses.length, 1, 'status parsed');
 
-    const [text, button, list, media] = parsed.messages;
+    const [text, button, list, flow, media] = parsed.messages;
     assertEqual(text.phoneNumberId, 'pnid-1', 'receiving number id');
     assertEqual(text.waId, '919812345678', 'guest id');
     assertEqual(text.kind, 'text', 'text kind');
     assertEqual(text.text, 'What time is breakfast?', 'text body');
     assertEqual(text.contactName, 'Riya', 'contact name');
+    assertEqual(text.replyToProviderMessageId, null, 'text has no reply context');
     assertEqual(
       text.receivedAt.toISOString(),
       new Date(1764745200_000).toISOString(),
@@ -143,8 +161,16 @@ export const whatsappWebhookCase = {
 
     assertEqual(button.kind, 'text', 'quick reply is text');
     assertEqual(button.text, 'Yes, book it', 'quick reply title used');
+    assertEqual(button.choiceId, 'book', 'quick reply payload kept');
     assertEqual(list.kind, 'text', 'list reply is text');
     assertEqual(list.text, 'Deluxe room', 'list reply title used');
+    assertEqual(list.choiceId, 'deluxe', 'list reply id kept');
+    assertEqual(list.replyToProviderMessageId, 'wamid.out.buttons', 'reply context kept');
+    assertEqual(flow.kind, 'flow', 'flow response is a flow');
+    assertEqual(flow.text, null, 'flow response has no free text');
+    assertEqual(flow.flowResponse?.check_in, '2027-01-12', 'flow response parsed');
+    assertEqual(flow.flowResponse?.room_type, 'Deluxe Room', 'flow room type parsed');
+    assert(flow.flowResponseRaw?.includes('check_out'), 'raw flow response kept');
     assertEqual(media.kind, 'media', 'image is media');
     assertEqual(media.mediaType, 'image', 'media type kept');
     assertEqual(media.mediaId, 'media-1', 'media id kept');

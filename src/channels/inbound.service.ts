@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
-import type { Conversation, ConversationContact, Hotel } from '../generated/prisma-mongo';
+import type { Conversation, ConversationContact, Hotel, Prisma } from '../generated/prisma-mongo';
 import { ConversationTurnService } from '../conversation/turn.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
@@ -15,12 +15,17 @@ import { normalizeQuestion } from '../common/text.util';
 import { isOptOut } from '../whatsapp/opt-out';
 import { ChannelAdapterRegistry } from './adapter.registry';
 import type { ChannelAdapter, InboundTurn } from './channel.types';
+import { readStoredInteractive } from './interactive';
 import { ChannelOutboundService } from './outbound.service';
+import { describeFlowBooking, normalizeFlowResponse, type FlowBooking } from '../booking/flow';
 import { RealtimeService } from '../realtime/realtime.service';
 
 /** One polite line for anything the bot cannot read. No retry, no guessing. */
 const NON_TEXT_REPLY =
   'Sorry, I can only read text messages right now. Could you type your question?';
+
+const FLOW_UNREADABLE_REPLY =
+  'Sorry, I could not read the form. Could you type your stay details instead?';
 
 const OPT_OUT_REPLY =
   'You will not receive any more messages from us. If you change your mind, just message us again.';
@@ -77,6 +82,11 @@ export class ChannelInboundService {
       return;
     }
 
+    // A tapped option or a completed Flow is resolved before anything is
+    // stored, so the transcript shows what the guest actually meant and the
+    // model receives ordinary text rather than a provider id.
+    const enrichment = await this.enrich(turn);
+
     const receivedAt = parseDate(turn.receivedAt);
     const contact = contactOf(turn, hotel);
     const conversation = await this.conversations.ensure({
@@ -110,7 +120,12 @@ export class ChannelInboundService {
       type,
       text: turn.text,
       mediaId: turn.mediaId,
-      payload: { rawType: turn.rawType, mediaType: turn.mediaType },
+      payload: {
+        rawType: turn.rawType,
+        mediaType: turn.mediaType,
+        ...(enrichment.choice ? { choice: enrichment.choice } : {}),
+        ...(enrichment.flow ? { flow: enrichment.flow } : {}),
+      } as Prisma.InputJsonValue,
       createdAt: receivedAt,
     });
 
@@ -148,12 +163,30 @@ export class ChannelInboundService {
       return;
     }
 
+    // A Flow response is a normal guest turn once it has been summarised; its
+    // slots are authoritative and passed to the turn alongside the model's.
+    if (turn.kind === 'flow') {
+      if (!turn.text) {
+        await this.outbound.queue({ ...reply, text: FLOW_UNREADABLE_REPLY });
+        return;
+      }
+      await this.answer(
+        hotel,
+        adapter,
+        conversation.id,
+        turn,
+        inboundId,
+        enrichment.flow?.booking ?? null,
+      );
+      return;
+    }
+
     if (turn.kind !== 'text' || !turn.text) {
       await this.outbound.queue({ ...reply, text: NON_TEXT_REPLY });
       return;
     }
 
-    await this.answer(hotel, adapter, conversation.id, turn, inboundId);
+    await this.answer(hotel, adapter, conversation.id, turn, inboundId, null);
   }
 
   private async answer(
@@ -162,6 +195,7 @@ export class ChannelInboundService {
     conversationId: string,
     turn: InboundTurn,
     inboundId: string,
+    flowBooking: FlowBooking | null,
   ): Promise<void> {
     // `conversation` is re-read by the turn service, so a staff pause that
     // happened while this job was queued is honoured inside `run` too.
@@ -180,6 +214,9 @@ export class ChannelInboundService {
       inboundMessageId: inboundId,
       locale: hotel.persona.defaultLocale,
       maxReplyChars: adapter.maxReplyChars,
+      supportsInteractive:
+        Boolean(adapter.interactive) && typeof adapter.sendInteractive === 'function',
+      flowBooking,
     });
 
     if (result.outboundMessageId) {
@@ -271,6 +308,46 @@ export class ChannelInboundService {
     this.logger.log(
       `Staff replied in the ${turn.channel} app; bot paused for conversation ${conversation.id}`,
     );
+  }
+
+  /**
+   * Resolves a tapped option or a completed Flow into text the model can read.
+   * The raw tap is kept for the inbox; the resolved value is what the guest
+   * would have typed, so history and retrieval behave normally.
+   */
+  private async enrich(turn: InboundTurn): Promise<{
+    choice: { id: string; title: string; value: string; kind: string | null } | null;
+    flow: { response: Record<string, unknown>; booking: FlowBooking | null } | null;
+  }> {
+    if (turn.kind === 'flow' && turn.flowResponse) {
+      const booking = normalizeFlowResponse(turn.flowResponse);
+      turn.text = describeFlowBooking(booking);
+      return { choice: null, flow: { response: turn.flowResponse, booking } };
+    }
+
+    if (!turn.choiceId) return { choice: null, flow: null };
+
+    // Resolve against the message that was actually tapped, never against the
+    // model's latest proposal: an old message keeps its old meaning.
+    const referenced = turn.replyToProviderMessageId
+      ? await this.messages.findByProviderMessageId(turn.replyToProviderMessageId)
+      : null;
+    const stored = readStoredInteractive(referenced?.payload ?? null);
+    const option = stored.options.find((candidate) => candidate.id === turn.choiceId);
+    if (option) turn.text = option.value;
+
+    const value = option?.value ?? turn.text;
+    if (!value) return { choice: null, flow: null };
+
+    return {
+      choice: {
+        id: turn.choiceId,
+        title: option?.title ?? value,
+        value,
+        kind: stored.kind,
+      },
+      flow: null,
+    };
   }
 
   private publish(

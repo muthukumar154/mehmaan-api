@@ -60,5 +60,9 @@ export function instagramToInboundTurn(payload: InstagramInboundJobPayload): Inb
     username: null,
     phone: null,
     rawType: payload.rawType,
+    choiceId: null,
+    replyToProviderMessageId: null,
+    flowResponse: null,
+    flowResponseRaw: null,
   };
 }

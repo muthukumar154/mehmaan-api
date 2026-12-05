@@ -8,7 +8,7 @@
 
 import { normalizePhone } from '../common/text.util';
 
-export type InboundKind = 'text' | 'media' | 'unsupported';
+export type InboundKind = 'text' | 'media' | 'flow' | 'unsupported';
 
 export interface InboundMessage {
   phoneNumberId: string;
@@ -17,13 +17,21 @@ export interface InboundMessage {
   waMessageId: string;
   receivedAt: Date;
   kind: InboundKind;
-  /** Text to answer. Null for media, so the caller sends the polite line. */
+  /** Text to answer. Null for media and Flow responses, which are summarised later. */
   text: string | null;
   mediaType: string | null;
   mediaId: string | null;
   contactName: string | null;
   /** Original Meta type, kept for support and future handling. */
   rawType: string;
+  /** Id of the reply button or list row the guest tapped. */
+  choiceId: string | null;
+  /** The message the guest replied to (`context.id`), used to resolve a tap. */
+  replyToProviderMessageId: string | null;
+  /** Parsed `nfm_reply.response_json` when the guest completed a Flow. */
+  flowResponse: Record<string, unknown> | null;
+  /** Raw Flow response string, kept when it could not be parsed. */
+  flowResponseRaw: string | null;
 }
 
 export interface InboundStatus {
@@ -106,28 +114,65 @@ function parseMessage(
 
   const type = asString(message.type) ?? 'unknown';
   const receivedAt = toDate(message.timestamp);
-  const base = { phoneNumberId, waId, waMessageId, receivedAt, contactName, rawType: type };
+  const base = {
+    phoneNumberId,
+    waId,
+    waMessageId,
+    receivedAt,
+    contactName,
+    rawType: type,
+    choiceId: null as string | null,
+    replyToProviderMessageId: asString(asRecord(message.context)?.id),
+    flowResponse: null as Record<string, unknown> | null,
+    flowResponseRaw: null as string | null,
+  };
 
   if (type === 'text') {
     const text = asString(asRecord(message.text)?.body)?.trim();
     return text ? { ...base, kind: 'text', text, mediaType: null, mediaId: null } : null;
   }
 
-  // Template quick replies and interactive responses are choices, not media:
-  // the title is the guest's answer.
+  // Template quick replies and interactive taps are choices, not media: the
+  // title is what the guest saw, the id is what they actually tapped.
   if (type === 'button') {
-    const text = asString(asRecord(message.button)?.text)?.trim();
-    return text ? { ...base, kind: 'text', text, mediaType: null, mediaId: null } : null;
+    const button = asRecord(message.button);
+    const text = asString(button?.text)?.trim();
+    return text
+      ? {
+          ...base,
+          kind: 'text',
+          text,
+          mediaType: null,
+          mediaId: null,
+          choiceId: asString(button?.payload),
+        }
+      : null;
   }
 
   if (type === 'interactive') {
     const interactive = asRecord(message.interactive);
-    const text =
-      asString(asRecord(interactive?.button_reply)?.title) ??
-      asString(asRecord(interactive?.list_reply)?.title);
+
+    // A completed Flow carries its answers as a JSON string.
+    const flowReply = asRecord(interactive?.nfm_reply);
+    if (flowReply) {
+      const raw = flowReply.response_json;
+      return {
+        ...base,
+        kind: 'flow',
+        text: null,
+        mediaType: null,
+        mediaId: null,
+        ...readFlowResponse(raw),
+      };
+    }
+
+    const buttonReply = asRecord(interactive?.button_reply);
+    const listReply = asRecord(interactive?.list_reply);
+    const text = asString(buttonReply?.title) ?? asString(listReply?.title);
+    const choiceId = asString(buttonReply?.id) ?? asString(listReply?.id);
     const trimmed = text?.trim();
     return trimmed
-      ? { ...base, kind: 'text', text: trimmed, mediaType: null, mediaId: null }
+      ? { ...base, kind: 'text', text: trimmed, mediaType: null, mediaId: null, choiceId }
       : null;
   }
 
@@ -182,6 +227,27 @@ function parseStatus(
 }
 
 // ── tolerant navigation helpers ───────────────────────────────────────
+
+/** A Flow reply is a JSON string; a few BSPs already send the object. */
+function readFlowResponse(value: unknown): {
+  flowResponse: Record<string, unknown> | null;
+  flowResponseRaw: string | null;
+} {
+  if (typeof value === 'string') {
+    const raw = value.trim();
+    if (!raw) return { flowResponse: null, flowResponseRaw: null };
+    try {
+      return { flowResponse: asRecord(JSON.parse(raw)), flowResponseRaw: raw };
+    } catch {
+      return { flowResponse: null, flowResponseRaw: raw };
+    }
+  }
+
+  const record = asRecord(value);
+  return record
+    ? { flowResponse: record, flowResponseRaw: JSON.stringify(record) }
+    : { flowResponse: null, flowResponseRaw: null };
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)

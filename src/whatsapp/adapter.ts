@@ -1,9 +1,27 @@
 import { Inject, Injectable } from '@nestjs/common';
 import type { Hotel } from '../generated/prisma-mongo';
-import type { ChannelAdapter, ChannelTarget } from '../channels/channel.types';
+import type {
+  ChannelAdapter,
+  ChannelTarget,
+  InteractiveLimits,
+  OutboundInteractive,
+} from '../channels/channel.types';
 import { HotelSecretService } from '../hotels/hotel-secret.service';
 import { PermanentJobError } from '../jobs/errors';
 import { WhatsAppApiError, WHATSAPP_TRANSPORT, type WhatsAppTransport } from './transport';
+
+/** Meta's limits for one interactive message. */
+const INTERACTIVE_LIMITS: InteractiveLimits = {
+  bodyChars: 1_024,
+  maxButtons: 3,
+  buttonTitleChars: 20,
+  maxRows: 10,
+  rowTitleChars: 24,
+  rowDescriptionChars: 72,
+  listButtonChars: 20,
+  ctaLabelChars: 20,
+  flowCtaChars: 30,
+};
 
 /** WhatsApp Cloud API as a channel of the shared messaging pipeline. */
 @Injectable()
@@ -11,6 +29,7 @@ export class WhatsAppChannelAdapter implements ChannelAdapter {
   readonly channel = 'whatsapp' as const;
   readonly maxTextLength = 4_096;
   readonly maxReplyChars = null;
+  readonly interactive = INTERACTIVE_LIMITS;
 
   constructor(
     @Inject(WHATSAPP_TRANSPORT) private readonly transport: WhatsAppTransport,
@@ -35,6 +54,19 @@ export class WhatsAppChannelAdapter implements ChannelAdapter {
       token: target.token,
       to: target.to,
       body,
+    });
+    return result.providerMessageId;
+  }
+
+  async sendInteractive(
+    target: ChannelTarget,
+    message: OutboundInteractive,
+  ): Promise<string | null> {
+    const result = await this.transport.sendInteractive({
+      phoneNumberId: target.accountId,
+      token: target.token,
+      to: target.to,
+      message,
     });
     return result.providerMessageId;
   }

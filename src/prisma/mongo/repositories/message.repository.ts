@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Message, Prisma } from '../../../generated/prisma-mongo';
+import type { StoredInteractive } from '../../../channels/channel.types';
 import { mongoClient } from '../../mongo.client';
 
 /**
@@ -147,9 +148,14 @@ export class MessageRepository {
 
   /**
    * Records a successful send. The provider id is the key Meta later quotes in
-   * delivery callbacks, so it must be persisted immediately.
+   * delivery callbacks, so it must be persisted immediately. Interactive
+   * messages also keep what was offered, so a tap can be resolved against it.
    */
-  async markSent(id: string, providerMessageId: string | null): Promise<void> {
+  async markSent(
+    id: string,
+    providerMessageId: string | null,
+    interactive?: StoredInteractive | null,
+  ): Promise<void> {
     const message = await this.client.message.findUnique({ where: { id } });
     if (!message) return;
 
@@ -169,6 +175,7 @@ export class MessageRepository {
         ...(providerMessageId ? { providerMessageId } : {}),
         payload: {
           ...existing,
+          ...(interactive ? { interactive } : {}),
           ...(keepDelivery
             ? {}
             : {
@@ -178,7 +185,7 @@ export class MessageRepository {
                   providerMessageId,
                 },
               }),
-        },
+        } as Prisma.InputJsonValue,
       },
     });
   }

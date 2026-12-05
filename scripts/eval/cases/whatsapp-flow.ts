@@ -47,6 +47,7 @@ import {
   type InboundJobPayload,
 } from '../../../src/whatsapp/jobs';
 import type {
+  SendInteractiveInput,
   SendTextInput,
   SendTextResult,
   TypingIndicatorInput,
@@ -65,10 +66,17 @@ import { assert, assertEqual } from '../assert';
 
 class FakeTransport implements WhatsAppTransport {
   readonly sent: Array<SendTextInput & { providerMessageId: string }> = [];
+  readonly interactive: Array<SendInteractiveInput & { providerMessageId: string }> = [];
 
   sendText(input: SendTextInput): Promise<SendTextResult> {
     const providerMessageId = `wamid.fake.${this.sent.length + 1}`;
     this.sent.push({ ...input, providerMessageId });
+    return Promise.resolve({ providerMessageId });
+  }
+
+  sendInteractive(input: SendInteractiveInput): Promise<SendTextResult> {
+    const providerMessageId = `wamid.fake.i${this.interactive.length + 1}`;
+    this.interactive.push({ ...input, providerMessageId });
     return Promise.resolve({ providerMessageId });
   }
 
@@ -137,6 +145,10 @@ function inbound(
     mediaId: kind === 'media' ? 'media-1' : null,
     contactName: 'Eval Guest',
     rawType: kind,
+    choiceId: null,
+    replyToProviderMessageId: null,
+    flowResponse: null,
+    flowResponseRaw: null,
   };
 }
 

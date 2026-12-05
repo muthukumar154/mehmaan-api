@@ -322,6 +322,43 @@ Instagram specifics:
   warns at 10 days or fewer; refreshing needs `business_management`, which the app
   does not request, so an expired token is re-provisioned with `pnpm ig:set-secret`.
 
+### WhatsApp interactive replies
+
+The assistant may answer with buttons, a list, a CTA link or a WhatsApp Flow. The
+model proposes the choices; `src/channels/interactive.ts` decides whether they
+can be sent, and anything that does not fit becomes the same text reply.
+
+| Type | Used when | Limits | If it cannot be sent |
+|---|---|---|---|
+| Reply buttons | 1-3 clear choices | 3 buttons, title 20 chars | text |
+| List | 4-10 choices, mainly rooms | 10 rows, title 24, description 72 | text |
+| CTA URL | guest asks for the website or directions | label 20, URL must be a hotel link | text |
+| Flow | guest is ready to share stay details, and `flowEnabled` + `flowId` are set | body 1,024, CTA 30 | text |
+
+- The prompt only mentions options, CTA and Flow when the channel can render
+  them, so Instagram and web chat stay text-only.
+- The planner is pure and deterministic: it drops duplicate or over-long
+  choices, validates the CTA against `contact.website` and `address.mapsUrl`,
+  and assigns stable ids `o1`, `o2`, ...
+- `ChannelSendService` sends the planned message and stores what was offered in
+  `message.payload.interactive`. A permanent Meta rejection (an invalid row, an
+  unpublished Flow) falls back to text; a closed 24-hour window still fails
+  permanently because text would fail too.
+- A tap is resolved against the message the guest replied to, never the latest
+  proposal: `payload.choice` keeps the raw tap, and the model receives the
+  stored `value` as the guest's text.
+- A completed static Flow arrives as `interactive.nfm_reply.response_json`.
+  Canonical fields are `check_in`, `check_out`, `adults`, `children`, `rooms`
+  and `room_type`; common aliases are accepted. The response becomes a readable
+  guest message, is merged into the stay (Flow wins over the model), and goes
+  through the same enquiry path.
+- The staff inbox shows the offered choices as read-only chips under the bot's
+  message, and the raw tap on the guest's message.
+
+Flow sending needs a published Flow id and Meta business verification; without
+one the runtime still works and falls back to text. Data-exchange Flows with an
+encrypted endpoint are a later milestone.
+
 ## API (workspace)
 
 Everything the staff workspace needs, scoped to one hotel unless noted.
@@ -553,8 +590,13 @@ Committed after Week 4, before booking.
       site, sign-in, overview,
       live inbox, leads, knowledge base, guest questions, settings, admin
       console and the embeddable chat widget
-- [x] Eval cases `workspace`, `instagram-flow` and `instagram-webhook`; 18/18
-      passing, and both apps typecheck, lint and build
+- [x] WhatsApp interactive replies: model-proposed buttons, lists, CTA links and
+      static Flows, validated by a pure planner; taps resolve against the sent
+      message, Flow answers become enquiry slots, and every rejection falls back
+      to text. The inbox renders the offered choices as chips.
+- [x] Eval cases `workspace`, `instagram-flow`, `instagram-webhook` and
+      `whatsapp-interactive`; 20/20 passing, and both apps typecheck, lint and
+      build
 
 ### Run the live Instagram loop
 

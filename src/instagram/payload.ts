@@ -20,7 +20,7 @@ export interface InstagramInbound {
   userId: string;
   mid: string;
   receivedAt: Date;
-  kind: Exclude<InboundKind, 'unsupported'>;
+  kind: Exclude<InboundKind, 'unsupported' | 'flow'>;
   text: string | null;
   mediaType: string | null;
   /** Echoes carry the sending app's id when Meta provides it. */

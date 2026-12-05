@@ -22,12 +22,17 @@ export const inboundJobSchema = z.object({
   waMessageId: z.string().min(1),
   /** ISO string: Prisma's Json column cannot hold a Date. */
   receivedAt: z.string().min(1),
-  kind: z.enum(['text', 'media', 'unsupported']),
+  kind: z.enum(['text', 'media', 'flow', 'unsupported']),
   text: z.string().nullable(),
   mediaType: z.string().nullable(),
   mediaId: z.string().nullable(),
   contactName: z.string().nullable(),
   rawType: z.string(),
+  /** A tapped reply button / list row, resolved against the sent message. */
+  choiceId: z.string().nullable().default(null),
+  replyToProviderMessageId: z.string().nullable().default(null),
+  flowResponse: z.record(z.string(), z.unknown()).nullable().default(null),
+  flowResponseRaw: z.string().nullable().default(null),
 });
 
 export type InboundJobPayload = z.infer<typeof inboundJobSchema>;
@@ -69,6 +74,10 @@ export function toInboundJobPayload(hotelId: string, message: InboundMessage): I
     mediaId: message.mediaId,
     contactName: message.contactName,
     rawType: message.rawType,
+    choiceId: message.choiceId,
+    replyToProviderMessageId: message.replyToProviderMessageId,
+    flowResponse: message.flowResponse,
+    flowResponseRaw: message.flowResponseRaw,
   };
 }
 
@@ -103,5 +112,9 @@ export function toInboundTurn(payload: InboundJobPayload): InboundTurn {
     username: null,
     phone: payload.waId,
     rawType: payload.rawType,
+    choiceId: payload.choiceId,
+    replyToProviderMessageId: payload.replyToProviderMessageId,
+    flowResponse: payload.flowResponse,
+    flowResponseRaw: payload.flowResponseRaw,
   };
 }

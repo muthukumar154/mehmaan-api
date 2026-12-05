@@ -35,6 +35,43 @@ export const bookingSlotsSchema = z.object({
 
 export type BookingSlots = z.infer<typeof bookingSlotsSchema>;
 
+/**
+ * One choice the guest can tap. `value` is what the guest would have typed; it
+ * defaults to the title so a model can return plain strings.
+ */
+export const replyOptionSchema = z.object({
+  title: z.string().trim().min(1).max(80),
+  value: z.string().trim().max(300).nullish(),
+  description: z.string().trim().max(200).nullish(),
+});
+
+export const replyOptionInputSchema = z.union([
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .transform((title) => ({ title, value: title, description: null })),
+  replyOptionSchema.transform((option) => ({
+    title: option.title,
+    value: option.value?.trim() || option.title,
+    description: option.description?.trim() || null,
+  })),
+]);
+
+export type ReplyOption = z.infer<typeof replyOptionInputSchema>;
+
+/** A link button. The URL is validated against the hotel's own links later. */
+export const replyCtaSchema = z.object({
+  label: z.string().trim().min(1).max(80),
+  url: z.string().trim().min(1).max(2_000),
+});
+
+/** A WhatsApp Flow CTA. The flow id itself comes from hotel configuration. */
+export const replyFlowSchema = z.object({
+  cta: z.string().trim().min(1).max(80),
+});
+
 export const replyDecisionSchema = z.object({
   reply: z.string().trim().min(1).max(1_200),
   intent: z.enum(REPLY_INTENTS),
@@ -43,6 +80,9 @@ export const replyDecisionSchema = z.object({
   handoffReason: z.string().trim().max(300).nullish(),
   askedQuestion: z.string().trim().max(300).nullish(),
   booking: bookingSlotsSchema.nullish(),
+  options: z.array(replyOptionInputSchema).max(10).default([]),
+  cta: replyCtaSchema.nullish(),
+  flow: replyFlowSchema.nullish(),
 });
 
 export type ReplyDecision = z.infer<typeof replyDecisionSchema>;

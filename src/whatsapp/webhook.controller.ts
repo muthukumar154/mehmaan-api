@@ -13,6 +13,7 @@ import {
 import type { Request, Response } from 'express';
 import { Public } from '../auth/decorators';
 import { ConfigService } from '../config/config.service';
+import type { Prisma } from '../generated/prisma-mongo';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { OutboxJobRepository } from '../prisma/mongo/repositories/outbox.repository';
 import { WebhookEventRepository } from '../prisma/mongo/repositories/ops.repository';
@@ -119,7 +120,7 @@ export class WhatsAppWebhookController {
 
       await this.jobs.enqueue({
         type: WHATSAPP_INBOUND_JOB,
-        payload: toInboundJobPayload(hotel.id, message),
+        payload: toInboundJobPayload(hotel.id, message) as unknown as Prisma.InputJsonValue,
         idempotencyKey: `${WHATSAPP_INBOUND_JOB}:${message.waMessageId}`,
         orderingKey: inboundOrderingKey(hotel.id, message.waId),
       });

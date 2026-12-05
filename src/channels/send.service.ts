@@ -1,9 +1,13 @@
 import { Injectable, Optional, Logger } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import type { Hotel } from '../generated/prisma-mongo';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { PermanentJobError, WindowClosedError } from '../jobs/errors';
 import { ChannelAdapterRegistry } from './adapter.registry';
+import type { ChannelAdapter, ChannelTarget } from './channel.types';
+import { planInteractive, readCandidates } from './interactive';
 import { type SendJobPayload } from './jobs';
 import { splitMessage } from './split';
 import { RealtimeService } from '../realtime/realtime.service';
@@ -83,6 +87,12 @@ export class ChannelSendService {
     const body = message.text?.trim();
     if (!body) throw new PermanentJobError('empty_message');
 
+    // Interactive first: a planned message carries the same text in its body,
+    // so it is still a complete answer if the channel rejects it.
+    if (await this.sendInteractive(adapter, hotel, conversation.id, message.id, target, body)) {
+      return;
+    }
+
     const parts = splitMessage(body, adapter.maxTextLength);
     const alreadySent = parts.length > 1 ? (message.providerMessageIds ?? []).length : 0;
 
@@ -116,6 +126,75 @@ export class ChannelSendService {
       throw error;
     }
   }
+
+  /**
+   * Tries the model's proposed choices. Returns true when an interactive
+   * message was delivered, false when the caller should send plain text.
+   *
+   * A permanent rejection (an invalid row, a Flow that is not published) is
+   * not the guest's problem: the text still answers them. A closed window is
+   * different �?" text would fail too, so it is surfaced as permanent.
+   */
+  private async sendInteractive(
+    adapter: ChannelAdapter,
+    hotel: Hotel,
+    conversationId: string,
+    messageId: string,
+    target: ChannelTarget,
+    body: string,
+  ): Promise<boolean> {
+    if (!adapter.interactive || !adapter.sendInteractive) return false;
+
+    const candidates = readCandidates((await this.messages.findById(messageId))?.payload);
+    const plan = planInteractive({
+      body,
+      ...candidates,
+      limits: adapter.interactive,
+      flowConfig: flowConfigFor(hotel),
+      allowedUrls: hotelLinks(hotel),
+    });
+    if (!plan) return false;
+
+    try {
+      const providerMessageId = await adapter.sendInteractive(target, plan);
+      await this.messages.markSent(messageId, providerMessageId, plan);
+      this.realtime?.publish({
+        type: 'message.updated',
+        hotelId: hotel.id,
+        conversationId,
+      });
+      this.logger.log(
+        `Sent ${plan.kind} message ${messageId} to ${mask(target.to)} (${providerMessageId ?? 'no id'})`,
+      );
+      return true;
+    } catch (error) {
+      const reason = adapter.permanentReason(error);
+      if (!reason || reason === 'meta_131047') {
+        if (reason) throw new PermanentJobError(reason, (error as Error).message);
+        throw error;
+      }
+      this.logger.warn(
+        `Interactive ${plan.kind} rejected (${reason}); falling back to text for ${messageId}`,
+      );
+      return false;
+    }
+  }
+}
+
+/** The hotel's own links: the only URLs a CTA button may open. */
+function hotelLinks(hotel: Hotel): string[] {
+  return [hotel.contact?.website, hotel.address?.mapsUrl]
+    .map((value) => value?.trim())
+    .filter((value): value is string => Boolean(value));
+}
+
+/** A Flow is only offered when the hotel has published one. */
+function flowConfigFor(hotel: Hotel): { id: string; token: string } | null {
+  const id = hotel.channel.flowId?.trim();
+  if (!hotel.channel.flowEnabled || !id) return null;
+  // A static Flow ignores the token; it still must be unique per send so the
+  // response can be traced back if the Flow later gains a data endpoint.
+  return { id, token: randomUUID().replace(/-/g, '') };
 }
 
 function failureTitle(error: Error): string {

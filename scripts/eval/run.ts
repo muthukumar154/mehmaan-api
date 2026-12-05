@@ -14,6 +14,7 @@ import { staffInboxCase } from './cases/staff-inbox';
 import { structuredCase } from './cases/structured';
 import { whatsappCorrectnessCase } from './cases/whatsapp-correctness';
 import { whatsappFlowCase } from './cases/whatsapp-flow';
+import { whatsappInteractiveCase } from './cases/whatsapp-interactive';
 import { whatsappWebhookCase } from './cases/whatsapp-webhook';
 import { instagramFlowCase } from './cases/instagram-flow';
 import { instagramWebhookCase } from './cases/instagram-webhook';
@@ -40,6 +41,7 @@ const CASES: EvalCase[] = [
   staffInboxCase,
   whatsappWebhookCase,
   whatsappFlowCase,
+  whatsappInteractiveCase,
   whatsappCorrectnessCase,
   instagramWebhookCase,
   instagramFlowCase,

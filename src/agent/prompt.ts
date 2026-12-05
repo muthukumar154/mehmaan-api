@@ -16,7 +16,8 @@ const MAX_TURN_CHARS = 1_200;
 export interface PromptHotel {
   name: string;
   timezone: string;
-  address?: { city?: string | null } | null;
+  address?: { city?: string | null; mapsUrl?: string | null } | null;
+  contact?: { website?: string | null } | null;
   persona: {
     agentName: string;
     tone: string;
@@ -27,6 +28,7 @@ export interface PromptHotel {
     useEmoji: boolean;
   };
   provider: { showPrices: boolean };
+  channel?: { flowEnabled?: boolean; flowId?: string | null } | null;
 }
 
 export interface PromptTurn {
@@ -47,6 +49,8 @@ export interface ReplyPromptInput {
   stay?: StaySlots | null;
   /** Hard length budget for channels with short messages (Instagram DMs). */
   maxReplyChars?: number | null;
+  /** True when the channel can render tappable options, CTA links or a Flow. */
+  supportsInteractive?: boolean;
 }
 
 export interface ReplyPrompt {
@@ -70,6 +74,14 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
   const today = todayIn(hotel.timezone, now);
   const staySummary = describeStay(input.stay);
   const stillNeeded = input.stay ? missingBookingFields(input.stay) : null;
+  const website = hotel.contact?.website?.trim();
+  const mapsUrl = hotel.address?.mapsUrl?.trim();
+  const links = [
+    ...(website ? [{ label: 'Website', url: website }] : []),
+    ...(mapsUrl ? [{ label: 'Directions', url: mapsUrl }] : []),
+  ];
+  const interactive = Boolean(input.supportsInteractive);
+  const flowReady = Boolean(hotel.channel?.flowEnabled && hotel.channel.flowId?.trim());
 
   const history = input.history
     .filter((turn) => typeof turn.text === 'string' && turn.text.trim())
@@ -116,6 +128,36 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
     '- Never confirm availability, hold a room, or quote a price. Say the hotel team will confirm.',
     ...(staySummary ? [`- Already known: ${staySummary}.`] : []),
     ...(stillNeeded?.length ? [`- Still needed: ${stillNeeded.join(', ')}.`] : []),
+    ...(links.length
+      ? [
+          '',
+          'HOTEL LINKS',
+          'Only these links may be sent to the guest. Never invent a URL.',
+          ...links.map((link) => `- ${link.label}: ${link.url}`),
+        ]
+      : []),
+    ...(interactive
+      ? [
+          '',
+          'INTERACTIVE REPLIES',
+          'This chat can show tappable choices. They are a shortcut for the guest, not a replacement for the reply text.',
+          '- "options": up to 10 choices, each {"title": "...", "value": "...", "description": "..."}. "value" is what the guest would have typed; omit it to use the title.',
+          '- Use 1 to 3 options with titles of 20 characters or fewer for yes/no or a few clear next steps.',
+          '- Use 4 to 10 options with titles of 24 characters or fewer (description up to 72) for room or package choices.',
+          '- Offer options only when the guest must choose; never attach them to every reply.',
+          ...(links.length
+            ? [
+                '- If the guest asks for the website or directions, you may set "cta": {"label": "...", "url": "<a HOTEL LINKS url>"} instead of options.',
+              ]
+            : []),
+          ...(flowReady
+            ? [
+                '- If the guest is ready to share check-in, check-out, guests and room type, you may set "flow": {"cta": "..."} instead of options or a cta.',
+              ]
+            : []),
+          '- Return at most one of "options", "cta" or "flow"; leave the others empty.',
+        ]
+      : []),
     '',
     'OUTPUT',
     'Reply with exactly one JSON object and nothing else:',
@@ -126,7 +168,9 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
     '  "needsHuman": false,',
     '  "handoffReason": null,',
     '  "askedQuestion": null,',
-    '  "booking": { "checkIn": null, "checkOut": null, "adults": null, "children": null, "rooms": null, "roomType": null }',
+    '  "booking": { "checkIn": null, "checkOut": null, "adults": null, "children": null, "rooms": null, "roomType": null }' +
+      (interactive ? ',' : ''),
+    ...(interactive ? ['  "options": [],', '  "cta": null,', '  "flow": null'] : []),
     '}',
     'confidence is your certainty that the reply is correct from the provided material.',
     '',
