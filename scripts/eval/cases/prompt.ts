@@ -167,5 +167,65 @@ export const promptCase = {
       message: 'Rate for the suite?',
     });
     assert(priced.system.includes('Room rates may be quoted'), 'priced guard');
+
+    // Interactive replies are opt-in per channel, and the example must show a
+    // filled choice. An empty "options": [] example makes the model copy it and
+    // never propose buttons, which is invisible until a real guest asks.
+    const plain = buildReplyPrompt({
+      hotel: HOTEL,
+      context: '',
+      history: [],
+      message: 'Which rooms?',
+    });
+    assert(!plain.system.includes('INTERACTIVE REPLIES'), 'text-only channel has no choices');
+    assert(!plain.system.includes('"options"'), 'text-only contract has no options field');
+
+    const interactive = buildReplyPrompt({
+      hotel: HOTEL,
+      context: '',
+      history: [],
+      message: 'Which rooms?',
+      supportsInteractive: true,
+    });
+    assert(interactive.system.includes('INTERACTIVE REPLIES'), 'interactive section present');
+    assert(
+      interactive.system.includes('"options": [{"title":'),
+      'output example shows a filled choice, not an empty array',
+    );
+    assert(!interactive.system.includes('HOTEL LINKS'), 'no links means no CTA rule');
+    assert(
+      !interactive.system.includes('The Flow collects dates'),
+      'no published Flow means no Flow rule',
+    );
+
+    const withLinks = buildReplyPrompt({
+      hotel: {
+        ...HOTEL,
+        address: { city: 'Pune', mapsUrl: 'https://maps.example/hotel' },
+        contact: { website: 'https://hotel.example' },
+      },
+      context: '',
+      history: [],
+      message: 'Where are you?',
+      supportsInteractive: true,
+    });
+    assert(withLinks.system.includes('HOTEL LINKS'), 'hotel links section');
+    assert(withLinks.system.includes('https://hotel.example'), 'website offered');
+    assert(withLinks.system.includes('a HOTEL LINKS url'), 'CTA rule present with links');
+
+    const withFlow = buildReplyPrompt({
+      hotel: {
+        ...HOTEL,
+        channel: { flowEnabled: true, flowId: 'flow-1' },
+      },
+      context: '',
+      history: [],
+      message: 'I want to book',
+      supportsInteractive: true,
+    });
+    assert(
+      withFlow.system.includes('The Flow collects dates'),
+      'Flow rule present when configured',
+    );
   },
 };

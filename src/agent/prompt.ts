@@ -144,15 +144,17 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
           '- "options": up to 10 choices, each {"title": "...", "value": "...", "description": "..."}. "value" is what the guest would have typed; omit it to use the title.',
           '- Use 1 to 3 options with titles of 20 characters or fewer for yes/no or a few clear next steps.',
           '- Use 4 to 10 options with titles of 24 characters or fewer (description up to 72) for room or package choices.',
-          '- Offer options only when the guest must choose; never attach them to every reply.',
+          '- If your reply names two or more specific room types, packages or next steps and asks the guest to pick one, include one option per choice. This is expected whenever the guest has a real choice.',
+          '- If your reply ends with a yes/no or either/or question, include 1 to 2 options that answer it.',
+          '- Otherwise leave options empty; never attach them to every reply.',
           ...(links.length
             ? [
-                '- If the guest asks for the website or directions, you may set "cta": {"label": "...", "url": "<a HOTEL LINKS url>"} instead of options.',
+                '- When the guest asks for the website or directions, set "cta": {"label": "...", "url": "<a HOTEL LINKS url>"} with a label of 20 characters or fewer, instead of options.',
               ]
             : []),
           ...(flowReady
             ? [
-                '- If the guest is ready to share check-in, check-out, guests and room type, you may set "flow": {"cta": "..."} instead of options or a cta.',
+                '- When the guest wants to book or share stay details, set "flow": {"cta": "..."} with a label of 30 characters or fewer. The Flow collects dates and guests, so do not ask for them one at a time.',
               ]
             : []),
           '- Return at most one of "options", "cta" or "flow"; leave the others empty.',
@@ -170,7 +172,13 @@ export function buildReplyPrompt(input: ReplyPromptInput): ReplyPrompt {
     '  "askedQuestion": null,',
     '  "booking": { "checkIn": null, "checkOut": null, "adults": null, "children": null, "rooms": null, "roomType": null }' +
       (interactive ? ',' : ''),
-    ...(interactive ? ['  "options": [],', '  "cta": null,', '  "flow": null'] : []),
+    ...(interactive
+      ? [
+          '  "options": [{"title": "<room 1>", "value": "Tell me about <room 1>"}, {"title": "<room 2>", "value": "Tell me about <room 2>"}],',
+          '  "cta": null,',
+          '  "flow": null',
+        ]
+      : []),
     '}',
     'confidence is your certainty that the reply is correct from the provided material.',
     '',
