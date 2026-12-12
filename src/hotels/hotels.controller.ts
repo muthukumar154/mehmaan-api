@@ -41,10 +41,12 @@ export function toPublicHotel(hotel: Hotel) {
       type: hotel.provider.type,
       showPrices: hotel.provider.showPrices,
     },
+    agent: {
+      orchestrator: hotel.agent?.orchestrator === true,
+    },
     channel: {
       whatsappEnabled: hotel.channel.whatsappEnabled,
       whatsappDisplayName: hotel.channel.whatsappDisplayName,
-      flowEnabled: hotel.channel.flowEnabled,
       instagramEnabled: hotel.channel.instagramEnabled,
       instagramUsername: hotel.channel.instagramUsername ?? null,
     },
@@ -90,6 +92,7 @@ const settingsSchema = z
         agentName: z.string().trim().min(1).max(60).optional(),
         tone: z.string().trim().min(3).max(200).optional(),
         greeting: optionalText(500),
+        welcomeEnabled: z.boolean().optional(),
         signOff: optionalText(200),
         useEmoji: z.boolean().optional(),
         defaultLocale: z.enum(['en', 'hi', 'hinglish']).optional(),

@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
+import { OrchestratorService } from '../agent/orchestrator/orchestrator.service';
 import { BookingModule } from '../booking/booking.module';
+import { ContentModule } from '../content/content.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { LlmModule } from '../llm/llm.module';
 import { ConversationTurnService } from './turn.service';
@@ -7,10 +9,11 @@ import { ConversationTurnService } from './turn.service';
 /**
  * Channel-agnostic conversation logic. Web chat, WhatsApp and any future
  * channel import this module rather than reaching for the agent directly.
+ * The orchestrator lives here too, so every channel gets the same routing.
  */
 @Module({
-  imports: [LlmModule, KnowledgeModule, BookingModule],
-  providers: [ConversationTurnService],
+  imports: [LlmModule, KnowledgeModule, BookingModule, ContentModule],
+  providers: [ConversationTurnService, OrchestratorService],
   exports: [ConversationTurnService],
 })
 export class ConversationModule {}

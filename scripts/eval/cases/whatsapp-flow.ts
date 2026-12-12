@@ -109,8 +109,6 @@ const HOTEL_DEFAULTS = {
     whatsappEnabled: true,
     whatsappDisplayName: 'Asha',
     whatsappPhoneNumberId: 'pnid-eval',
-    flowEnabled: false,
-    flowId: null,
   },
   address: {
     line1: null,
@@ -147,8 +145,6 @@ function inbound(
     rawType: kind,
     choiceId: null,
     replyToProviderMessageId: null,
-    flowResponse: null,
-    flowResponseRaw: null,
   };
 }
 
@@ -432,10 +428,15 @@ export const whatsappFlowCase = {
         'staff message delivered through the outbox',
       );
 
-      const resolved = await controller.resolve(hotel, actor, conversation.id);
+      const resolved = await controller.resolve(
+        hotel,
+        actor,
+        { id: 'eval-user', email: 'staff@eval.local', name: 'Eval Staff' },
+        conversation.id,
+      );
       assertEqual(resolved.resolved, true, 'conversation resolved');
       const afterResolve = await conversations.findById(conversation.id);
-      assertEqual(afterResolve?.status, 'active', 'bot conversation active again');
+      assertEqual(afterResolve?.status, 'resolved', 'conversation resolved');
       assertEqual(afterResolve?.botPaused, false, 'bot un-paused by resolve');
       assertEqual(afterResolve?.handoff?.requestedAt ?? null, null, 'handoff cleared');
 

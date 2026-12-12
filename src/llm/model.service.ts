@@ -27,9 +27,15 @@ export interface CompletionRequest {
   json?: boolean;
   maxTokens?: number;
   temperature?: number;
+  /**
+   * Groups requests that share a long, stable system-prompt prefix so the
+   * provider can reuse its prompt cache. OpenAI only; others ignore it.
+   */
+  cacheKey?: string;
 }
 
-export type ModelProvider = 'openai' | 'gemini' | 'fake';
+/** `none` marks a reply produced without any model (e.g. the input guard). */
+export type ModelProvider = 'openai' | 'gemini' | 'fake' | 'none';
 
 export interface CompletionResult {
   text: string;
@@ -48,6 +54,30 @@ const DEFAULT_MODELS: Record<'openai' | 'gemini', string> = {
   openai: 'gpt-4.1-mini',
   gemini: 'gemini-2.5-flash',
 };
+
+/**
+ * OpenAI reasoning models (gpt-5 family, o-series) accept only the default
+ * temperature and spend completion tokens on reasoning first. They get no
+ * temperature and the smallest reasoning effort, the same intent as Gemini's
+ * thinkingBudget 0: the hot path wants a reply, not a reasoning trace.
+ */
+export function openAiModelOptions(model: string, temperature: number): Record<string, unknown> {
+  const name = model.toLowerCase();
+  if (/^gpt-5/.test(name)) return { reasoning_effort: 'minimal' };
+  if (/^o\d/.test(name)) return { reasoning_effort: 'low' };
+  return { temperature };
+}
+
+/**
+ * LLM_MODEL names one provider's model. The other provider in the failover
+ * chain uses its own default instead of a name it cannot serve.
+ */
+export function modelFor(provider: 'openai' | 'gemini', configured: string | undefined): string {
+  const name = configured?.trim();
+  if (!name) return DEFAULT_MODELS[provider];
+  const isGemini = /^(models\/)?gemini/i.test(name);
+  return (provider === 'gemini') === isGemini ? name : DEFAULT_MODELS[provider];
+}
 
 interface OpenAiResponse {
   choices?: Array<{ message?: { content?: string } }>;
@@ -155,7 +185,7 @@ export class ModelService {
     const apiKey = this.apiKey('openai');
     if (!apiKey) throw new Error('OPENAI_API_KEY is not set.');
 
-    const model = this.config.llmModel ?? DEFAULT_MODELS.openai;
+    const model = modelFor('openai', this.config.llmModel);
 
     const payload = await withRetry(
       () =>
@@ -176,9 +206,10 @@ export class ModelService {
                   content: message.content,
                 })),
               ],
-              temperature: request.temperature ?? this.config.llmTemperature,
+              ...openAiModelOptions(model, request.temperature ?? this.config.llmTemperature),
               max_completion_tokens: request.maxTokens ?? 500,
               ...(request.json ? { response_format: { type: 'json_object' } } : {}),
+              ...(request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
             }),
           },
           30_000,
@@ -208,7 +239,7 @@ export class ModelService {
     const apiKey = this.apiKey('gemini');
     if (!apiKey) throw new Error('GEMINI_API_KEY is not set.');
 
-    const model = this.config.llmModel ?? DEFAULT_MODELS.gemini;
+    const model = modelFor('gemini', this.config.llmModel);
 
     // Gemini has no system role in older revisions; systemInstruction is the
     // supported form across versions.

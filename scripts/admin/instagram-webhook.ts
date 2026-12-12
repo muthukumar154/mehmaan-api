@@ -29,7 +29,8 @@ import {
 
 const WEBHOOK_PATH = '/api/webhooks/instagram';
 const OBJECT = 'instagram';
-const FIELDS = ['messages'];
+// messaging_postbacks carries card button taps (Explore / Book now).
+const FIELDS = ['messages', 'messaging_postbacks'];
 
 async function main(): Promise<void> {
   const config = new ConfigService();

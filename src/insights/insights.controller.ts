@@ -216,7 +216,11 @@ export class InsightsController {
     return { gaps: gaps.map(toGap) };
   }
 
-  /** Answering a gap adds a staff answer to the knowledge base the bot reads. */
+  /**
+   * Answering a gap adds a staff answer to the knowledge base the bot reads.
+   * It is queued like any other source; the gap is answered at once so it
+   * leaves the open list, and the answer goes live when indexing finishes.
+   */
   @Post('gaps/:id/answer')
   @RequirePermission('kb:manage')
   @HotelScoped()
@@ -226,33 +230,57 @@ export class InsightsController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
+    return this.publishGapAnswer(hotel, actor, id, body, 'gap.answer');
+  }
+
+  /** Edits a published answer: a new version of the same source. */
+  @Patch('gaps/:id/answer')
+  @RequirePermission('kb:manage')
+  @HotelScoped()
+  async editGapAnswer(
+    @CurrentHotel() hotel: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    return this.publishGapAnswer(hotel, actor, id, body, 'gap.answer.edit');
+  }
+
+  private async publishGapAnswer(
+    hotel: Hotel,
+    actor: Actor,
+    id: string,
+    body: unknown,
+    action: string,
+  ) {
     const parsed = gapAnswerSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message);
     const gap = await this.findGap(hotel, id);
+    if (gap.status === 'dismissed') {
+      throw new BadRequestException('This question was dismissed.');
+    }
 
-    const result = await this.ingestion.ingest({
+    const result = await this.ingestion.enqueue({
       hotelId: hotel.id,
       type: 'staff_answer',
-      externalKey: `gap-${gap.id.slice(0, 24)}`,
+      externalKey: gapSourceKey(gap.id),
       title: gap.question.slice(0, 200).padEnd(3, '?'),
       body: `Question: ${gap.question}\n\nAnswer: ${parsed.data.answer}`,
       metadata: { gapId: gap.id, answeredBy: actor.userId },
     });
-    await this.gaps.markAnswered(gap.id, result.sourceId);
-    if (!result.reused) {
-      await this.hotels.bumpKbVersion(hotel.id).catch((error: Error) => {
-        this.logger.warn(`KB version bump failed for ${hotel.id}: ${error.message}`);
-      });
-    }
+    await this.gaps.markAnswered(gap.id, result.sourceId, {
+      text: parsed.data.answer,
+      by: actor.userId,
+    });
     await this.audit.record({
       hotelId: hotel.id,
       actorUserId: actor.userId,
-      action: 'gap.answer',
+      action,
       targetType: 'knowledge_gap',
       targetId: gap.id,
-      metadata: { sourceId: result.sourceId },
+      metadata: { sourceId: result.sourceId, version: result.version, status: result.status },
     });
-    return { answered: true, sourceId: result.sourceId };
+    return { answered: true, sourceId: result.sourceId, status: result.status };
   }
 
   @Post('gaps/:id/dismiss')
@@ -307,6 +335,11 @@ function toGap(gap: KnowledgeGap) {
     conversationId: gap.conversationId,
     lastAskedAt: gap.lastAskedAt,
     createdAt: gap.createdAt,
+    // The published answer, or the draft left when it was taken down or asked again.
+    answer: gap.answer ?? null,
+    answeredAt: gap.answeredAt ?? null,
+    reaskedAt: gap.reaskedAt ?? null,
+    sourceKey: gap.answer ? gapSourceKey(gap.id) : null,
   };
 }
 
@@ -341,7 +374,15 @@ function toInquiry(inquiry: Inquiry) {
       email: inquiry.guest?.email ?? null,
     },
     notes: inquiry.notes,
+    // From the booking form (empty for enquiries collected in chat).
+    childAges: inquiry.childAges ?? [],
+    specialRequests: inquiry.specialRequests ?? null,
     createdAt: inquiry.createdAt,
     updatedAt: inquiry.updatedAt,
   };
+}
+
+/** The knowledge source a gap's staff answer is published under. */
+export function gapSourceKey(gapId: string): string {
+  return `gap-${gapId.slice(0, 24)}`;
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { bookingFormSchema } from '../booking/booking-form';
 import { REPLY_INTENTS } from '../common/intents';
 
 /**
@@ -67,11 +68,6 @@ export const replyCtaSchema = z.object({
   url: z.string().trim().min(1).max(2_000),
 });
 
-/** A WhatsApp Flow CTA. The flow id itself comes from hotel configuration. */
-export const replyFlowSchema = z.object({
-  cta: z.string().trim().min(1).max(80),
-});
-
 export const replyDecisionSchema = z.object({
   reply: z.string().trim().min(1).max(1_200),
   intent: z.enum(REPLY_INTENTS),
@@ -82,7 +78,8 @@ export const replyDecisionSchema = z.object({
   booking: bookingSlotsSchema.nullish(),
   options: z.array(replyOptionInputSchema).max(10).default([]),
   cta: replyCtaSchema.nullish(),
-  flow: replyFlowSchema.nullish(),
+  /** Offer the booking form; the server makes the link, never the model. */
+  bookingForm: z.boolean().nullish(),
 });
 
 export type ReplyDecision = z.infer<typeof replyDecisionSchema>;
@@ -99,3 +96,16 @@ export const chatBodySchema = z.object({
 });
 
 export type ChatBody = z.infer<typeof chatBodySchema>;
+
+/** The booking form submitted from inside the website widget. */
+export const chatBookingBodySchema = z.object({
+  sessionId: z
+    .string()
+    .trim()
+    .regex(/^[A-Za-z0-9_-]{8,64}$/, 'sessionId must be 8–64 letters, digits, dash or underscore.'),
+  locale: z.enum(['en', 'hi', 'hinglish']).optional(),
+  clientMessageId: z.string().trim().min(1).max(100).optional(),
+  form: bookingFormSchema,
+});
+
+export type ChatBookingBody = z.infer<typeof chatBookingBodySchema>;

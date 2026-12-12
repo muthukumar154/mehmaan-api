@@ -1,12 +1,23 @@
 import { Injectable, Optional, Logger } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import type { Hotel } from '../generated/prisma-mongo';
+import type { Hotel, Message } from '../generated/prisma-mongo';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { PermanentJobError, WindowClosedError } from '../jobs/errors';
 import { ChannelAdapterRegistry } from './adapter.registry';
-import type { ChannelAdapter, ChannelTarget } from './channel.types';
+import type {
+  ChannelAdapter,
+  ChannelTarget,
+  InteractiveHeader,
+  OutboundInteractive,
+} from './channel.types';
+import {
+  planRich,
+  readContentPayload,
+  textWithDocumentLink,
+  type ContentPayload,
+  type OutboundRich,
+} from './rich';
 import { planInteractive, readCandidates } from './interactive';
 import { type SendJobPayload } from './jobs';
 import { splitMessage } from './split';
@@ -84,8 +95,30 @@ export class ChannelSendService {
     const adapter = this.adapters.get(conversation.channel);
     const target = await adapter.target(hotel, conversation.channelUserId);
 
-    const body = message.text?.trim();
-    if (!body) throw new PermanentJobError('empty_message');
+    const reply = message.text?.trim();
+    if (!reply) throw new PermanentJobError('empty_message');
+
+    // Catalogue answers first: cards, a photo, a menu PDF. Any of these the
+    // channel cannot show falls through to the interactive/text path below.
+    const content = readContentPayload(message.payload);
+
+    // The welcome: its photo/video/PDF and its buttons (Book a room + the
+    // catalogue categories) together.
+    if (
+      isWelcomeWithOptions(message.payload) &&
+      (await this.sendWelcome(adapter, hotel, conversation.id, message, target, reply, content))
+    ) {
+      return;
+    }
+
+    if (
+      content &&
+      (await this.sendRich(adapter, hotel, conversation.id, message, target, reply, content))
+    ) {
+      return;
+    }
+    // Without the PDF message, its link goes in the text instead.
+    const body = textWithDocumentLink(reply, content);
 
     // Interactive first: a planned message carries the same text in its body,
     // so it is still a complete answer if the channel rejects it.
@@ -93,7 +126,12 @@ export class ChannelSendService {
       return;
     }
 
-    const parts = splitMessage(body, adapter.maxTextLength);
+    // Without a link button, a server-made link (the booking page) goes in the text.
+    const links = trustedLinks(message.payload).filter((link) => !body.includes(link));
+    const parts = splitMessage(
+      links.length ? body + '\n\n' + links.join('\n') : body,
+      adapter.maxTextLength,
+    );
     const alreadySent = parts.length > 1 ? (message.providerMessageIds ?? []).length : 0;
 
     try {
@@ -128,13 +166,197 @@ export class ChannelSendService {
   }
 
   /**
+   * Sends a catalogue answer as rich messages. Returns false, with nothing
+   * sent, when the channel cannot show it or rejects the first message; the
+   * caller then sends the same answer as interactive/text.
+   *
+   * Each delivered message is recorded before the next, so a retried job
+   * resumes instead of repeating photos. A later message that is rejected is
+   * skipped: the guest already has the answer.
+   */
+  private async sendRich(
+    adapter: ChannelAdapter,
+    hotel: Hotel,
+    conversationId: string,
+    message: Message,
+    target: ChannelTarget,
+    reply: string,
+    content: ContentPayload,
+  ): Promise<boolean> {
+    if (!adapter.rich || !adapter.sendRich) return false;
+    const plan = planRich(content, reply, adapter.rich);
+    if (!plan) return false;
+
+    const alreadySent = (message.providerMessageIds ?? []).length;
+    let firstId: string | null = message.providerMessageIds?.[0] ?? null;
+
+    for (let index = alreadySent; index < plan.messages.length; index += 1) {
+      const part = plan.messages[index];
+      try {
+        const id = await this.deliverRich(adapter, target, part);
+        firstId ??= id;
+        await this.messages.recordPartSent(message.id, id);
+      } catch (error) {
+        const reason = adapter.permanentReason(error);
+        if (!reason || reason === 'meta_131047') {
+          if (reason) throw new PermanentJobError(reason, (error as Error).message);
+          throw error;
+        }
+        // The cards are the answer: without them, send the full reply instead
+        // (an intro line already delivered is harmless). Same for a first part.
+        if (index === 0 || part.kind === 'cards') {
+          this.logger.warn(
+            `Rich ${part.kind} rejected (${reason}); falling back for ${message.id}`,
+          );
+          // The fallback counts its own parts from zero.
+          if (index > 0) await this.messages.resetParts(message.id);
+          return false;
+        }
+        this.logger.warn(
+          `Rich ${part.kind} part ${index + 1} skipped (${reason}) for ${message.id}`,
+        );
+      }
+    }
+
+    await this.messages.markSent(message.id, firstId, plan.stored);
+    this.realtime?.publish({ type: 'message.updated', hotelId: hotel.id, conversationId });
+    this.logger.log(
+      `Sent ${content.kind} content ${message.id} to ${mask(target.to)} in ${plan.messages.length} message(s)`,
+    );
+    return true;
+  }
+
+  private async deliverRich(
+    adapter: ChannelAdapter,
+    target: ChannelTarget,
+    part: OutboundRich,
+  ): Promise<string | null> {
+    if (part.kind === 'text') {
+      // A rich answer's text fits one message on every channel with cards.
+      return adapter.sendText(target, part.body.slice(0, adapter.maxTextLength));
+    }
+    if (part.kind === 'photoButton') {
+      if (!adapter.sendInteractive) throw new Error('photo button needs interactive messages');
+      return adapter.sendInteractive(target, {
+        kind: 'buttons',
+        body: part.body,
+        options: [{ id: part.button.id, title: part.button.title, value: part.button.title }],
+        header: { kind: 'image', url: part.imageUrl },
+      });
+    }
+    if (part.kind === 'link') {
+      if (adapter.sendInteractive && adapter.interactive) {
+        return adapter.sendInteractive(target, {
+          kind: 'cta_url',
+          body: part.body,
+          cta: { label: part.label, url: part.url },
+        });
+      }
+      return adapter.sendText(target, `${part.body}: ${part.url}`);
+    }
+    return (adapter.sendRich as NonNullable<ChannelAdapter['sendRich']>)(target, part);
+  }
+
+  /**
    * Tries the model's proposed choices. Returns true when an interactive
    * message was delivered, false when the caller should send plain text.
    *
-   * A permanent rejection (an invalid row, a Flow that is not published) is
+   * A permanent rejection (an invalid row, an unreachable link) is
    * not the guest's problem: the text still answers them. A closed window is
    * different �?" text would fail too, so it is surfaced as permanent.
    */
+  /**
+   * The welcome with its buttons. On WhatsApp, up to three buttons sit under
+   * the photo/video/PDF in one message; otherwise the media goes first and the
+   * welcome text carries the buttons (or a list). Returns false, with nothing
+   * sent, when the channel cannot show choices: the caller sends media + text.
+   *
+   * Each part is recorded before the next, so a retried job does not repeat
+   * the media. A rejected header or media is skipped; rejected buttons become
+   * the text with the choices listed.
+   */
+  private async sendWelcome(
+    adapter: ChannelAdapter,
+    hotel: Hotel,
+    conversationId: string,
+    message: Message,
+    target: ChannelTarget,
+    reply: string,
+    content: ContentPayload | null,
+  ): Promise<boolean> {
+    if (!adapter.interactive || !adapter.sendInteractive) return false;
+    const media = welcomeMedia(content, adapter);
+    const body = media.link ? `${reply}\n\n${media.link}` : reply;
+    const plan = planInteractive({
+      body,
+      options: readCandidates(message.payload).options,
+      cta: null,
+      limits: adapter.interactive,
+      allowedUrls: [],
+    });
+    if (!plan || (plan.kind !== 'buttons' && plan.kind !== 'list')) return false;
+
+    const sent = message.providerMessageIds ?? [];
+    const done = async (
+      primaryId: string | null,
+      stored: OutboundInteractive | null,
+      how: string,
+    ) => {
+      await this.messages.markSent(message.id, primaryId, stored);
+      this.realtime?.publish({ type: 'message.updated', hotelId: hotel.id, conversationId });
+      this.logger.log(`Sent welcome ${message.id} to ${mask(target.to)} as ${how}`);
+    };
+    // A closed window or an outage is retried / surfaced; anything else Meta
+    // refuses (a bad header, an unreachable file) only changes the shape.
+    const refused = (error: unknown): string => {
+      const reason = adapter.permanentReason(error);
+      if (!reason) throw error;
+      if (reason === 'meta_131047') throw new PermanentJobError(reason, (error as Error).message);
+      return reason;
+    };
+
+    if (
+      !sent.length &&
+      plan.kind === 'buttons' &&
+      media.header &&
+      adapter.interactive.buttonHeader
+    ) {
+      try {
+        const id = await adapter.sendInteractive(target, { ...plan, header: media.header });
+        await done(id, plan, `buttons under its ${media.header.kind}`);
+        return true;
+      } catch (error) {
+        this.logger.warn(`Welcome header rejected (${refused(error)}); sending it separately`);
+      }
+    }
+
+    let firstId: string | null = sent[0] ?? null;
+    if (media.rich && !sent.length) {
+      try {
+        firstId = await this.deliverRich(adapter, target, media.rich);
+        await this.messages.recordPartSent(message.id, firstId);
+      } catch (error) {
+        this.logger.warn(
+          `Welcome ${media.rich.kind} skipped (${refused(error)}) for ${message.id}`,
+        );
+      }
+    }
+
+    try {
+      const id = await adapter.sendInteractive(target, plan);
+      await done(firstId ?? id, plan, media.rich ? `${media.rich.kind} + ${plan.kind}` : plan.kind);
+    } catch (error) {
+      this.logger.warn(`Welcome ${plan.kind} rejected (${refused(error)}); sending text`);
+      const choices = plan.options.map((option) => `• ${option.title}`).join('\n');
+      const id = await adapter.sendText(
+        target,
+        `${body}\n\n${choices}`.slice(0, adapter.maxTextLength),
+      );
+      await done(firstId ?? id, null, 'text');
+    }
+    return true;
+  }
+
   private async sendInteractive(
     adapter: ChannelAdapter,
     hotel: Hotel,
@@ -145,13 +367,13 @@ export class ChannelSendService {
   ): Promise<boolean> {
     if (!adapter.interactive || !adapter.sendInteractive) return false;
 
-    const candidates = readCandidates((await this.messages.findById(messageId))?.payload);
+    const payload = (await this.messages.findById(messageId))?.payload;
+    const candidates = readCandidates(payload);
     const plan = planInteractive({
       body,
       ...candidates,
       limits: adapter.interactive,
-      flowConfig: flowConfigFor(hotel),
-      allowedUrls: hotelLinks(hotel),
+      allowedUrls: [...hotelLinks(hotel), ...trustedLinks(payload)],
     });
     if (!plan) return false;
 
@@ -188,15 +410,6 @@ function hotelLinks(hotel: Hotel): string[] {
     .filter((value): value is string => Boolean(value));
 }
 
-/** A Flow is only offered when the hotel has published one. */
-function flowConfigFor(hotel: Hotel): { id: string; token: string } | null {
-  const id = hotel.channel.flowId?.trim();
-  if (!hotel.channel.flowEnabled || !id) return null;
-  // A static Flow ignores the token; it still must be unique per send so the
-  // response can be traced back if the Flow later gains a data endpoint.
-  return { id, token: randomUUID().replace(/-/g, '') };
-}
-
 function failureTitle(error: Error): string {
   if (error instanceof WindowClosedError) return 'Not sent: the 24-hour reply window closed.';
   if (
@@ -211,4 +424,70 @@ function failureTitle(error: Error): string {
 /** Guest ids are personal data; logs keep only the last four characters. */
 function mask(value: string): string {
   return value.length <= 4 ? value : `***${value.slice(-4)}`;
+}
+
+/**
+ * Links the server itself put on a reply (e.g. the booking page from the
+ * provider's quote). Written by turn code only, never from model output.
+ */
+function trustedLinks(payload: unknown): string[] {
+  if (!payload || typeof payload !== 'object') return [];
+  const links = (payload as { trustedLinks?: unknown }).trustedLinks;
+  return Array.isArray(links)
+    ? links.filter(
+        (link): link is string => typeof link === 'string' && link.startsWith('https://'),
+      )
+    : [];
+}
+
+function isWelcomeWithOptions(payload: unknown): boolean {
+  return (
+    typeof payload === 'object' &&
+    payload !== null &&
+    (payload as { intent?: unknown }).intent === 'welcome' &&
+    readCandidates(payload).options.length > 0
+  );
+}
+
+/**
+ * How the welcome's media travels on this channel: as a button header, as its
+ * own message, or (when the channel cannot send the file) as a link in the text.
+ */
+function welcomeMedia(
+  content: ContentPayload | null,
+  adapter: ChannelAdapter,
+): { header: InteractiveHeader | null; rich: OutboundRich | null; link: string | null } {
+  const canSend = Boolean(adapter.rich) && typeof adapter.sendRich === 'function';
+  if (content?.video) {
+    const { url } = content.video;
+    return canSend
+      ? { header: { kind: 'video', url }, rich: { kind: 'video', url, caption: null }, link: null }
+      : { header: null, rich: null, link: `Video: ${url}` };
+  }
+  const image = content?.images[0];
+  if (image) {
+    return canSend
+      ? {
+          header: { kind: 'image', url: image.url },
+          rich: { kind: 'image', url: image.url, caption: null },
+          link: null,
+        }
+      : { header: null, rich: null, link: null };
+  }
+  const document = content?.document;
+  if (document) {
+    const header: InteractiveHeader = {
+      kind: 'document',
+      url: document.url,
+      filename: document.filename,
+    };
+    return canSend && adapter.rich?.document
+      ? {
+          header,
+          rich: { kind: 'document', url: document.url, filename: document.filename, caption: null },
+          link: null,
+        }
+      : { header: null, rich: null, link: `${document.label}: ${document.url}` };
+  }
+  return { header: null, rich: null, link: null };
 }

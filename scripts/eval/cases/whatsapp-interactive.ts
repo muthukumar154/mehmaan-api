@@ -39,7 +39,12 @@ import {
 } from '../../../src/channels/interactive';
 import type { InteractiveLimits } from '../../../src/channels/channel.types';
 import { BookingService } from '../../../src/booking/booking.service';
-import { describeFlowBooking, normalizeFlowResponse } from '../../../src/booking/flow';
+import { bookingFormSchema, describeBookingForm } from '../../../src/booking/booking-form';
+import { BookingFormRecorder } from '../../../src/booking/booking-form.recorder';
+import { BookingLinkService } from '../../../src/booking/booking-link.service';
+import { BookingLinkRepository } from '../../../src/prisma/mongo/repositories/booking-link.repository';
+import { BOOKING_FORM_PROMPT } from '../../../src/channels/inbound.service';
+import { BOOK_A_ROOM } from '../../../src/channels/welcome';
 import { MailService } from '../../../src/mail/mail.service';
 import { WhatsAppChannelAdapter } from '../../../src/whatsapp/adapter';
 import {
@@ -60,7 +65,7 @@ import {
 import { assert, assertEqual } from '../assert';
 
 /**
- * WhatsApp interactive replies: buttons, lists, CTA links and Flows.
+ * WhatsApp interactive replies: buttons, lists, CTA links and the booking form.
  *
  * The model is scripted and the transport is fake, so the assertions are about
  * our handling of what a model may propose: the planner's limits, the exact
@@ -78,7 +83,6 @@ const LIMITS: InteractiveLimits = {
   rowDescriptionChars: 72,
   listButtonChars: 20,
   ctaLabelChars: 20,
-  flowCtaChars: 30,
 };
 
 class FakeTransport implements WhatsAppTransport {
@@ -162,8 +166,6 @@ const HOTEL_DEFAULTS = {
     whatsappEnabled: true,
     whatsappDisplayName: 'Asha',
     whatsappPhoneNumberId: 'pnid-eval',
-    flowEnabled: true,
-    flowId: 'flow-eval',
     instagramEnabled: false,
     instagramAccountId: null,
     instagramUsername: null,
@@ -193,7 +195,7 @@ function decision(input: {
   booking?: Record<string, unknown>;
   options?: CandidateOption[];
   cta?: { label: string; url: string };
-  flow?: { cta: string };
+  bookingForm?: boolean;
 }): Record<string, unknown> {
   return {
     reply: input.reply,
@@ -205,7 +207,7 @@ function decision(input: {
     booking: input.booking ?? {},
     options: input.options ?? [],
     cta: input.cta ?? null,
-    flow: input.flow ?? null,
+    bookingForm: input.bookingForm ?? null,
   };
 }
 
@@ -230,8 +232,6 @@ function inbound(
     rawType: 'text',
     choiceId: null,
     replyToProviderMessageId: null,
-    flowResponse: null,
-    flowResponseRaw: null,
     ...overrides,
   };
 }
@@ -333,25 +333,13 @@ export const whatsappInteractiveCase = {
       null,
       'CTA to an unapproved host is refused',
     );
-    assertEqual(
-      planInteractive({
-        body: 'Ready to book?',
-        limits: LIMITS,
-        flow: { cta: 'Share details' },
-        flowConfig: null,
-      }),
-      null,
-      'Flow needs a published flow id',
-    );
 
     const candidates = readCandidates({
       options: ['Spa', { title: 'Gym', value: 'Gym please' }],
       cta: { label: 'Website', url: 'https://hotel.example/stay' },
-      flow: { cta: 'Book' },
     });
     assertEqual(candidates.options.length, 2, 'string and object options both read');
     assertEqual(candidates.cta?.label, 'Website', 'stored CTA read');
-    assertEqual(candidates.flow?.cta, 'Book', 'stored Flow read');
 
     const buttonPayload = buildInteractivePayload('9198', {
       kind: 'buttons',
@@ -399,40 +387,43 @@ export const whatsappInteractiveCase = {
     assertEqual(ctaInteractive.action.name, 'cta_url', 'CTA action name');
     assertEqual(ctaInteractive.action.parameters.url, 'https://hotel.example/stay', 'CTA url');
 
-    const flowPayload = buildInteractivePayload('9198', {
-      kind: 'flow',
-      body: 'Share your stay',
-      flow: { id: 'flow-1', token: 'tok', cta: 'Open form' },
-    });
-    const flowInteractive = flowPayload.interactive as {
-      type: string;
-      action: { parameters: { flow_message_version: string; flow_id: string; flow_cta: string } };
+    const FORM = {
+      guestName: 'Riya Sharma',
+      phone: '+91 98765 43210',
+      email: 'Riya@Example.com',
+      checkIn: '2027-02-10',
+      checkOut: '2027-02-12',
+      adults: 2,
+      children: 2,
+      childAges: [0, 9],
+      rooms: 1,
+      specialRequests: 'Late check-in',
     };
-    assertEqual(flowInteractive.type, 'flow', 'Flow payload type');
-    assertEqual(
-      flowInteractive.action.parameters.flow_message_version,
-      '3',
-      'Flow message version',
+    const parsedForm = bookingFormSchema.parse(FORM);
+    assertEqual(parsedForm.phone, '+919876543210', 'form phone spaces removed');
+    assertEqual(parsedForm.email, 'riya@example.com', 'form email lower-cased');
+    assert(
+      !bookingFormSchema.safeParse({ ...FORM, childAges: [4] }).success,
+      'one age per child is required',
     );
-    assertEqual(flowInteractive.action.parameters.flow_id, 'flow-1', 'Flow id carried');
-    assertEqual(flowInteractive.action.parameters.flow_cta, 'Open form', 'Flow CTA carried');
+    assert(
+      !bookingFormSchema.safeParse({ ...FORM, childAges: [4, 18] }).success,
+      'child ages stop at 17',
+    );
+    assert(
+      !bookingFormSchema.safeParse({ ...FORM, checkOut: '2027-02-10' }).success,
+      'check-out must follow check-in',
+    );
+    assert(
+      !bookingFormSchema.safeParse({ ...FORM, phone: '12345' }).success,
+      'short phone rejected',
+    );
+    assert(
+      describeBookingForm(parsedForm).includes('child ages under 1, 9'),
+      'form summary lists the child ages',
+    );
 
-    const normalized = normalizeFlowResponse({
-      arrival_date: '2027-03-01',
-      departure: '2027-03-03',
-      guests: '3',
-      child_count: '1',
-      room_count: '2',
-      room_name: 'Suite',
-    });
-    assertEqual(normalized?.checkIn, '2027-03-01', 'Flow date alias read');
-    assertEqual(normalized?.adults, 3, 'Flow guest count read');
-    assertEqual(normalized?.children, 1, 'Flow child count read');
-    assertEqual(normalized?.rooms, 2, 'Flow room count read');
-    assertEqual(normalized?.roomType, 'Suite', 'Flow room name read');
-    assert(describeFlowBooking(normalized).includes('Suite'), 'Flow summary names the room');
-
-    // ── end-to-end send, tap and Flow response ──────────────────────────────
+    // ── end-to-end send, tap and booking form ───────────────────────────────
     if (!process.env.MONGODB_URL?.trim() || !process.env.KB_DATABASE_URL?.trim()) {
       console.log('  skipped database half: MONGODB_URL or KB_DATABASE_URL is not set');
       return;
@@ -486,7 +477,11 @@ export const whatsappInteractiveCase = {
       decision({
         reply: 'I can take your stay details now.',
         intent: 'booking',
-        flow: { cta: 'Share stay details' },
+        bookingForm: true,
+      }),
+      decision({
+        reply: 'Would you like to book?',
+        options: [{ title: BOOK_A_ROOM.title, value: BOOK_A_ROOM.value }],
       }),
       decision({
         reply: 'Thank you, I have noted your stay. The team will confirm shortly.',
@@ -499,17 +494,23 @@ export const whatsappInteractiveCase = {
       }),
     ]);
 
+    const bookings = new BookingService(
+      inquiries,
+      conversations,
+      leads,
+      new MailService(config, new EmailOutboxRepository()),
+    );
+    const bookingLinks = new BookingLinkService(new BookingLinkRepository(), config);
     const turns = new ConversationTurnService(
       conversations,
       messages,
       retrieval,
       model as unknown as ModelService,
-      new BookingService(
-        inquiries,
-        conversations,
-        leads,
-        new MailService(config, new EmailOutboxRepository()),
-      ),
+      bookings,
+      undefined,
+      undefined,
+      undefined,
+      bookingLinks,
     );
     const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const transport = new FakeTransport();
@@ -529,6 +530,11 @@ export const whatsappInteractiveCase = {
       outbound,
       turns,
       adapters,
+      undefined,
+      undefined,
+      undefined,
+      bookingLinks,
+      new BookingFormRecorder(bookings, inquiries, leads),
     );
     const inboundService = {
       handle: (payload: InboundJobPayload) => channelInbound.handle(toInboundTurn(payload)),
@@ -684,70 +690,97 @@ export const whatsappInteractiveCase = {
         'fallback text answers the question',
       );
 
-      // ── a Flow is sent with the configured id ───────────────────────────
+      // ── the model offers the booking form: the server makes the link ────
       await inboundService.handle(
         inbound(hotel.id, waId, `wamid.${stamp}.book`, 'I want to book a room'),
       );
       await deliverAll();
-      const flowInteractive = transport.interactive[3];
-      assertEqual(flowInteractive.message.kind, 'flow', 'Flow sent');
+      const formInteractive = transport.interactive[3];
+      assertEqual(formInteractive.message.kind, 'cta_url', 'booking form sent as a link button');
+      const formUrl =
+        formInteractive.message.kind === 'cta_url' ? formInteractive.message.cta.url : '';
+      assert(/\/book\/[A-Za-z0-9_-]{43}$/.test(formUrl), `booking link has a token: ${formUrl}`);
+      const token = formUrl.split('/book/')[1];
+      const resolved = await bookingLinks.resolve(token);
+      assertEqual(resolved.status, 'ok', 'booking link resolves');
       assertEqual(
-        flowInteractive.message.kind === 'flow' ? flowInteractive.message.flow.id : '',
-        'flow-eval',
-        'Flow uses the hotel id',
+        resolved.status === 'ok' ? resolved.link.conversationId : null,
+        conversation.id,
+        'booking link points at this conversation',
       );
-      assert(
-        flowInteractive.message.kind === 'flow' && flowInteractive.message.flow.token.length > 0,
-        'Flow token generated',
+      assertEqual((await bookingLinks.resolve('x'.repeat(43))).status, 'missing', 'unknown token');
+      assertEqual(
+        (await bookingLinks.resolve(token, new Date(Date.now() + 25 * 3_600_000))).status,
+        'expired',
+        'link expires after 24 hours',
       );
 
-      // ── a completed Flow becomes an enquiry ─────────────────────────────
-      const flowResponse = {
-        check_in: '2027-02-10',
-        check_out: '2027-02-12',
-        adults: '2',
-        children: '0',
-        rooms: 1,
-        room_type: 'Deluxe Room',
-      };
+      // ── tapping "Book a room" opens the form with no model call ─────────
+      await inboundService.handle(inbound(hotel.id, waId, `wamid.${stamp}.ask`, 'Can I book?'));
+      await deliverAll();
+      const askInteractive = transport.interactive[4];
+      assertEqual(askInteractive.message.kind, 'buttons', 'Book a room offered as a button');
+      const modelCalls = model.requests.length;
       await inboundService.handle(
-        inbound(hotel.id, waId, `wamid.${stamp}.flow`, null, {
-          kind: 'flow',
+        inbound(hotel.id, waId, `wamid.${stamp}.bookroom`, BOOK_A_ROOM.title, {
+          choiceId: 'o1',
+          replyToProviderMessageId: askInteractive.providerMessageId,
           rawType: 'interactive',
-          replyToProviderMessageId: flowInteractive.providerMessageId,
-          flowResponse,
-          flowResponseRaw: JSON.stringify(flowResponse),
         }),
       );
       await deliverAll();
+      assertEqual(model.requests.length, modelCalls, 'Book a room tap made no model call');
+      const tapForm = transport.interactive[5];
+      assertEqual(tapForm.message.kind, 'cta_url', 'Book a room tap sent the form link');
+      assertEqual(tapForm.message.body, BOOKING_FORM_PROMPT, 'form link has the prompt text');
 
+      // ── a submitted form is saved for staff, then answered ──────────────
+      const submitted = await channelInbound.submitBookingForm({
+        conversationId: conversation.id,
+        submissionKey: `eval-${stamp}-1`,
+        form: parsedForm,
+      });
+      await submitted.reply;
+      await deliverAll();
       assert(
-        model.lastUserMessage().startsWith('I shared my stay details:'),
-        `model saw a readable Flow summary: ${model.lastUserMessage()}`,
+        model.lastUserMessage().startsWith('I filled in the booking form:'),
+        `model saw a readable form summary: ${model.lastUserMessage()}`,
       );
       assert(
         model.lastUserMessage().includes('10 Feb 2027 to 12 Feb 2027'),
         'summary contains the dates',
       );
-      assert(model.lastUserMessage().includes('Deluxe Room'), 'summary contains the room');
 
       const inquiry = await inquiries.findLatestByConversation(conversation.id);
-      assert(inquiry, 'Flow response created an enquiry');
-      assertEqual(inquiry?.stay?.checkIn, '2027-02-10', 'check-in from Flow');
-      assertEqual(inquiry?.stay?.checkOut, '2027-02-12', 'check-out from Flow');
-      assertEqual(inquiry?.stay?.adults, 2, 'adults from Flow');
-      assertEqual(inquiry?.stay?.rooms, 1, 'rooms from Flow');
-      assertEqual(inquiry?.room?.name, 'Deluxe Room', 'room type from Flow');
+      assert(inquiry, 'form created an enquiry');
+      assertEqual(inquiry?.stay?.checkIn, '2027-02-10', 'check-in from form');
+      assertEqual(inquiry?.stay?.checkOut, '2027-02-12', 'check-out from form');
+      assertEqual(inquiry?.stay?.adults, 2, 'adults from form');
+      assertEqual(inquiry?.stay?.children, 2, 'children from form');
+      assertEqual(inquiry?.childAges?.join(','), '0,9', 'child ages saved');
+      assertEqual(inquiry?.specialRequests, 'Late check-in', 'special requests saved');
+      assertEqual(inquiry?.guest?.email, 'riya@example.com', 'guest email saved');
       assertEqual(inquiry?.status, 'waiting_user', 'complete stay waits for staff');
+      const lead = await leads.findByConversation(conversation.id);
+      assertEqual(lead?.email, 'riya@example.com', 'lead email saved');
+      assertEqual(lead?.name, 'Riya Sharma', 'lead name from form');
+      assertEqual(lead?.phone, waId, 'WhatsApp number stays the lead phone');
 
-      const flowStored = await messages.listByConversation(conversation.id);
-      const flowInbound = flowStored.find(
-        (message) => message.providerMessageId === `wamid.${stamp}.flow`,
+      const formInbound = (await messages.listByConversation(conversation.id)).find(
+        (message) => message.providerMessageId === `form:eval-${stamp}-1`,
       );
-      assert(
-        flowInbound?.text?.startsWith('I shared my stay details:'),
-        'Flow summary stored as the guest message',
-      );
+      assertEqual(formInbound?.type, 'form', 'form stored as a guest form message');
+
+      // A retried request with the same key is ignored.
+      const callsBeforeRetry = model.requests.length;
+      await (
+        await channelInbound.submitBookingForm({
+          conversationId: conversation.id,
+          submissionKey: `eval-${stamp}-1`,
+          form: parsedForm,
+        })
+      ).reply;
+      assertEqual(model.requests.length, callsBeforeRetry, 'duplicate submission not answered');
 
       // ── a rejected interactive send still answers in text ───────────────
       transport.failInteractiveOnce = new WhatsAppApiError('invalid row', 400, 100);
@@ -771,7 +804,7 @@ export const whatsappInteractiveCase = {
         'text provider id stored',
       );
 
-      console.log('  buttons, list, CTA, Flow, tap resolution and fallback verified');
+      console.log('  buttons, list, CTA, booking form, tap resolution and fallback verified');
     } finally {
       for (const id of conversationIds) {
         await mongoClient.message.deleteMany({ where: { conversationId: id } });
@@ -785,6 +818,7 @@ export const whatsappInteractiveCase = {
       await mongoClient.inquiryEvent.deleteMany({ where: { hotelId: hotel.id } });
       await mongoClient.emailOutbox.deleteMany({ where: { hotelId: hotel.id } });
       await mongoClient.inquiry.deleteMany({ where: { hotelId: hotel.id } });
+      await mongoClient.bookingLink.deleteMany({ where: { hotelId: hotel.id } });
 
       const leftoverJobs = await mongoClient.outboxJob.findMany({
         where: { type: WHATSAPP_SEND_JOB, status: 'pending' },

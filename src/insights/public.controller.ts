@@ -4,11 +4,16 @@ import {
   Controller,
   Get,
   NotFoundException,
+  Optional,
   Param,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { ConfigService } from '../config/config.service';
+import { welcomeOptions } from '../channels/welcome';
+import { todayIn } from '../booking/stay';
+import { ContentService } from '../content/content.service';
 import { Public } from '../auth/decorators';
 import { ChatRateLimitGuard } from '../agent/chat-rate-limit.guard';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
@@ -32,6 +37,8 @@ export class PublicController {
   constructor(
     private readonly hotels: HotelRepository,
     private readonly demoRequests: DemoRequestRepository,
+    private readonly config: ConfigService,
+    @Optional() private readonly content?: ContentService,
   ) {}
 
   /** What the chat widget shows before the first message. No private fields. */
@@ -46,9 +53,27 @@ export class PublicController {
         name: hotel.name,
         agentName: hotel.persona.agentName,
         greeting: hotel.persona.greeting,
+        // The welcome photo, video or PDF, shown with the greeting.
+        welcomeMedia:
+          hotel.persona.welcomeEnabled && hotel.persona.welcomeMedia
+            ? {
+                kind: hotel.persona.welcomeMedia.kind,
+                name: hotel.persona.welcomeMedia.name,
+                url: this.config.mediaUrl(
+                  hotel.persona.welcomeMedia.fileId,
+                  hotel.persona.welcomeMedia.name,
+                ),
+              }
+            : null,
+        // Book a room + catalogue categories, shown as chips under the greeting.
+        welcomeOptions: hotel.persona.welcomeEnabled
+          ? welcomeOptions((await this.content?.welcomeCategories(hotel.id).catch(() => [])) ?? [])
+          : null,
         city: hotel.address?.city ?? null,
         // Public contact, offered when the bot hands a website chat to staff.
         phone: hotel.contact?.whatsapp ?? hotel.contact?.phone ?? null,
+        // Today at the hotel: the earliest check-in the booking form allows.
+        today: todayIn(hotel.timezone),
       },
     };
   }

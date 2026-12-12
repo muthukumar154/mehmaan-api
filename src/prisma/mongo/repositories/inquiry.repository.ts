@@ -22,10 +22,13 @@ export class InquiryRepository {
     return this.client.inquiry.findUnique({ where: { id } });
   }
 
-  /** Most recent inquiry for a conversation, open or not. */
-  findLatestByConversation(conversationId: string): Promise<Inquiry | null> {
+  /**
+   * Most recent inquiry for a conversation, open or not. With `since`, only
+   * the current session's (a resolved chat starts a new one).
+   */
+  findLatestByConversation(conversationId: string, since?: Date | null): Promise<Inquiry | null> {
     return this.client.inquiry.findFirst({
-      where: { conversationId },
+      where: { conversationId, ...(since ? { createdAt: { gte: since } } : {}) },
       orderBy: { createdAt: 'desc' },
     });
   }
@@ -148,6 +151,29 @@ export class InquiryRepository {
   }
 
   /**
+   * The booking form's extras: the guest's own contact details (they win over
+   * the chat profile), each child's age and the special requests. The latest
+   * submission replaces the previous one.
+   */
+  setFormDetails(
+    inquiryId: string,
+    input: {
+      guest: { name: string; phone: string; email: string };
+      childAges: number[];
+      specialRequests: string | null;
+    },
+  ): Promise<Inquiry> {
+    return this.client.inquiry.update({
+      where: { id: inquiryId },
+      data: {
+        guest: input.guest,
+        childAges: input.childAges,
+        specialRequests: input.specialRequests,
+      },
+    });
+  }
+
+  /**
    * Moves an inquiry to a new status and writes a history event.
    * Two documents, deliberately not atomic: the status is the source of truth
    * and the event is an audit trail, so a missing event is recoverable whereas
@@ -184,6 +210,34 @@ export class InquiryRepository {
     });
 
     return updated;
+  }
+
+  /** Forgets the chosen room so the guest can pick again. */
+  async clearRoom(inquiryId: string): Promise<void> {
+    await this.client.inquiry.update({ where: { id: inquiryId }, data: { room: null } });
+  }
+
+  /** A history event that does not change the status (e.g. the guest confirmed). */
+  async addEvent(input: {
+    inquiryId: string;
+    type: string;
+    actorType?: 'system' | 'staff' | 'guest';
+    payload?: Prisma.InputJsonValue;
+  }): Promise<void> {
+    const inquiry = await this.findById(input.inquiryId);
+    if (!inquiry) return;
+    await this.client.inquiryEvent.create({
+      data: {
+        id: randomUUID().replace(/-/g, ''),
+        hotelId: inquiry.hotelId,
+        inquiryId: inquiry.id,
+        type: input.type,
+        fromStatus: inquiry.status,
+        toStatus: inquiry.status,
+        actorType: input.actorType ?? 'system',
+        ...(input.payload === undefined ? {} : { payload: input.payload }),
+      },
+    });
   }
 
   async attachQuote(

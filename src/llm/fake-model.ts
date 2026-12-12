@@ -19,9 +19,79 @@ const ESCALATION_REPLY =
 
 const MAX_REPLY_CHARS = 600;
 
+/** Must match ROUTER_MARKER in agent/orchestrator/router.ts. */
+const ROUTER_MARKER = 'ROUTER CLASSIFIER';
+/** Must match VERIFIER_MARKER in agent/orchestrator/verifier.ts. */
+const VERIFIER_MARKER = 'GROUNDING VERIFIER';
+/** Must match JUDGE_MARKER in scripts/qa/judge.ts. */
+const JUDGE_MARKER = 'REPLY JUDGE';
+
 export function fakeCompletion(request: CompletionRequest): string {
   const guestMessage = latestGuestMessage(request.messages);
   const intent = inferIntent(guestMessage);
+
+  // The QA replay grader: a handoff is unhelpful, an answer is helpful.
+  if (request.system.startsWith(JUDGE_MARKER)) {
+    const handoff = /team will (confirm|get back|share)/i.test(guestMessage);
+    const hasStaff = !/STAFF ANSWER: (none)/.test(guestMessage);
+    return JSON.stringify({
+      correct: hasStaff ? (handoff ? 0 : 1) : null,
+      grounded: 1,
+      helpful: handoff ? 2 : 4,
+      note: null,
+    });
+  }
+
+  // The grounding verifier: a number in the reply that the material does not
+  // contain is an unsupported claim; the revision drops that sentence.
+  if (request.system.startsWith(VERIFIER_MARKER)) {
+    const material = request.system.slice(request.system.lastIndexOf('\nMATERIAL\n'));
+    const reply = guestMessage.replace(/^REPLY:\s*/, '');
+    const sentencesWithClaims = (reply.match(/[^.!?]+[.!?]*/g) ?? []).filter((sentence) =>
+      (sentence.match(/\d[\d,.:]*/g) ?? []).some((number) => !material.includes(number)),
+    );
+    if (!sentencesWithClaims.length) {
+      return JSON.stringify({ unsupported: [], revisedReply: null });
+    }
+    const kept = (reply.match(/[^.!?]+[.!?]*/g) ?? [])
+      .filter((sentence) => !sentencesWithClaims.includes(sentence))
+      .join('')
+      .trim();
+    return JSON.stringify({
+      unsupported: sentencesWithClaims.map((sentence) => sentence.trim()),
+      revisedReply: `${kept ? `${kept} ` : ''}The hotel team will confirm that detail.`,
+    });
+  }
+
+  // The orchestrator's router: pick the agent that owns the keyword intent.
+  if (request.system.startsWith(ROUTER_MARKER)) {
+    const primary =
+      intent === 'complaint'
+        ? 'escalation'
+        : intent === 'booking'
+          ? 'booking'
+          : intent === 'smalltalk'
+            ? 'smalltalk'
+            : 'info';
+    return JSON.stringify({ primary, secondary: null, reason: 'fake keyword route' });
+  }
+
+  // The booking agent may cancel the guest's own enquiry when asked plainly.
+  if (
+    request.json &&
+    request.system.includes('EXISTING ENQUIRY') &&
+    /\bcancel\b/i.test(guestMessage)
+  ) {
+    return JSON.stringify({
+      reply: 'Your enquiry is cancelled. Let me know if you would like to plan another stay.',
+      intent: 'booking',
+      confidence: 0.8,
+      needsHuman: false,
+      handoffReason: null,
+      askedQuestion: null,
+      inquiryAction: 'cancel',
+    });
+  }
 
   if (intent === 'complaint') {
     return request.json

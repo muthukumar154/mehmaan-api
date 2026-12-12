@@ -213,19 +213,26 @@ export const promptCase = {
     assert(withLinks.system.includes('https://hotel.example'), 'website offered');
     assert(withLinks.system.includes('a HOTEL LINKS url'), 'CTA rule present with links');
 
-    const withFlow = buildReplyPrompt({
-      hotel: {
-        ...HOTEL,
-        channel: { flowEnabled: true, flowId: 'flow-1' },
-      },
+    const withForm = buildReplyPrompt({
+      hotel: HOTEL,
       context: '',
       history: [],
       message: 'I want to book',
       supportsInteractive: true,
     });
     assert(
-      withFlow.system.includes('The Flow collects dates'),
-      'Flow rule present when configured',
+      withForm.system.includes('"bookingForm": true'),
+      'booking form rule on interactive channels',
+    );
+    const noForm = buildReplyPrompt({
+      hotel: HOTEL,
+      context: '',
+      history: [],
+      message: 'I want to book',
+    });
+    assert(
+      !noForm.system.includes('bookingForm'),
+      'no booking form rule without interactive replies',
     );
   },
 };

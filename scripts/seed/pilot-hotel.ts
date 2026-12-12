@@ -64,8 +64,6 @@ async function main(): Promise<void> {
       whatsappEnabled: false,
       whatsappDisplayName: null,
       whatsappPhoneNumberId: null,
-      flowEnabled: false,
-      flowId: null,
     },
   };
 

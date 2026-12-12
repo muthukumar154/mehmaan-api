@@ -45,8 +45,6 @@ const HOTEL_DEFAULTS = {
     whatsappEnabled: true,
     whatsappDisplayName: 'Asha',
     whatsappPhoneNumberId: 'pnid-inbox-eval',
-    flowEnabled: false,
-    flowId: null,
   },
   address: {
     line1: null,
@@ -270,14 +268,35 @@ export const staffInboxCase = {
       assertEqual(page.conversations.length, 1, 'one row per page');
       assertEqual(page.conversations[0].id, rohan.id, 'pagination walks the same order');
 
-      // ── Resolve releases pause and ownership ─────────────────────────
-      const resolved = await controller.resolve(hotel, owner, rohan.id);
+      // ── Resolve ends the session, releasing pause and ownership ──────
+      const resolved = await controller.resolve(
+        hotel,
+        owner,
+        { id: 'eval-user', email: 'staff@eval.local', name: 'Eval Staff' },
+        rohan.id,
+      );
       assertEqual(resolved.resolved, true, 'conversation resolved');
       const afterResolve = await conversations.findById(rohan.id);
-      assertEqual(afterResolve?.status, 'active', 'bot conversation active again');
+      assertEqual(afterResolve?.status, 'resolved', 'conversation marked resolved');
+      assert(afterResolve?.resolvedAt instanceof Date, 'resolve time recorded');
+      assertEqual(afterResolve?.messages.length, 0, 'bot memory cleared for the next session');
       assertEqual(afterResolve?.botPaused, false, 'bot un-paused by resolve');
       assertEqual(afterResolve?.assignedTo, null, 'resolve clears the assignee');
       assertEqual(afterResolve?.assignedAt, null, 'resolve clears the assignment time');
+
+      page = await controller.list(hotel, owner, { status: 'resolved' });
+      assertEqual(page.conversations[0]?.id, rohan.id, 'resolved filter lists it');
+      const divider = (await messages.listByConversation(rohan.id)).find(
+        (message) => message.type === 'resolved',
+      );
+      assertEqual(divider?.role, 'system', 'a resolved divider is stored for staff');
+
+      // The guest writes again: a new session starts.
+      const reopened = await conversations.findById(rohan.id);
+      await conversations.startSessionIfResolved(reopened!);
+      const afterReturn = await conversations.findById(rohan.id);
+      assertEqual(afterReturn?.status, 'active', 'next message starts a new session');
+      assert(afterReturn?.sessionStartedAt instanceof Date, 'session start recorded');
 
       // ── Unassign is explicit ─────────────────────────────────────────
       const released = await controller.assign(hotel, owner, asha.id, { userId: null });

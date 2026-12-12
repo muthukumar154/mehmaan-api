@@ -19,24 +19,17 @@ export interface CandidateCta {
   url?: string | null;
 }
 
-export interface CandidateFlow {
-  cta?: string | null;
-}
-
 export interface PlanInteractiveInput {
   body: string;
   options?: CandidateOption[] | null;
   cta?: CandidateCta | null;
-  flow?: CandidateFlow | null;
   /** Null/undefined means the channel cannot render interactive messages. */
   limits?: InteractiveLimits | null;
-  /** Present only when the hotel has a published Flow configured. */
-  flowConfig?: { id: string; token: string } | null;
   /** URLs the CTA may point at. Anything else is dropped. */
   allowedUrls?: string[];
 }
 
-/** One plan per message, in priority order: flow, cta, buttons/list, text. */
+/** One plan per message, in priority order: cta, buttons/list, text. */
 export function planInteractive(input: PlanInteractiveInput): OutboundInteractive | null {
   const limits = input.limits;
   if (!limits) return null;
@@ -45,26 +38,8 @@ export function planInteractive(input: PlanInteractiveInput): OutboundInteractiv
   if (!body || body.length > limits.bodyChars) return null;
 
   return (
-    planFlow(body, input.flow, input.flowConfig, limits) ??
-    planCta(body, input.cta, input.allowedUrls, limits) ??
-    planChoices(body, input.options, limits)
+    planCta(body, input.cta, input.allowedUrls, limits) ?? planChoices(body, input.options, limits)
   );
-}
-
-function planFlow(
-  body: string,
-  flow: CandidateFlow | null | undefined,
-  config: { id: string; token: string } | null | undefined,
-  limits: InteractiveLimits,
-): OutboundInteractive | null {
-  if (!flow || !config?.id) return null;
-  const cta = flow.cta?.trim();
-  if (!cta || cta.length > limits.flowCtaChars) return null;
-  return {
-    kind: 'flow',
-    body,
-    flow: { id: config.id, token: config.token, cta },
-  };
 }
 
 function planCta(
@@ -74,6 +49,7 @@ function planCta(
   limits: InteractiveLimits,
 ): OutboundInteractive | null {
   if (!cta) return null;
+  if (limits.ctaBodyChars !== undefined && body.length > limits.ctaBodyChars) return null;
   const label = cta.label?.trim();
   const url = normalizeHttpsUrl(cta.url);
   if (!label || label.length > limits.ctaLabelChars || !url) return null;
@@ -175,9 +151,8 @@ function truncate(text: string, max: number): string {
 export function readCandidates(payload: unknown): {
   options: CandidateOption[];
   cta: CandidateCta | null;
-  flow: CandidateFlow | null;
 } {
-  if (!isRecord(payload)) return { options: [], cta: null, flow: null };
+  if (!isRecord(payload)) return { options: [], cta: null };
 
   const options = Array.isArray(payload.options)
     ? payload.options.map((option) => {
@@ -194,14 +169,12 @@ export function readCandidates(payload: unknown): {
   const cta = isRecord(payload.cta)
     ? { label: asString(payload.cta.label), url: asString(payload.cta.url) }
     : null;
-  const flow = isRecord(payload.flow) ? { cta: asString(payload.flow.cta) } : null;
-
-  return { options, cta, flow };
+  return { options, cta };
 }
 
 /** What was actually sent, used to resolve a guest's tap. */
 export function readStoredInteractive(payload: unknown): {
-  kind: OutboundInteractive['kind'] | null;
+  kind: OutboundInteractive['kind'] | 'cards' | null;
   options: InteractiveOption[];
 } {
   if (!isRecord(payload)) return { kind: null, options: [] };
@@ -212,7 +185,7 @@ export function readStoredInteractive(payload: unknown): {
     interactive.kind === 'buttons' ||
     interactive.kind === 'list' ||
     interactive.kind === 'cta_url' ||
-    interactive.kind === 'flow'
+    interactive.kind === 'cards'
       ? interactive.kind
       : null;
 

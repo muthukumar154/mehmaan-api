@@ -17,6 +17,8 @@ export interface QueueReplyInput {
   role?: 'agent' | 'staff';
   /** Caller-supplied idempotency key, e.g. a double-clicked send button. */
   clientMessageId?: string | null;
+  /** Extra stored payload, e.g. the welcome's media as `content`. */
+  payload?: Record<string, unknown>;
 }
 
 export interface QueueReplyResult {
@@ -80,7 +82,7 @@ export class ChannelOutboundService {
         type: 'text',
         text: input.text,
         clientMessageId,
-        payload: { intent: 'channel_notice' },
+        payload: { intent: 'channel_notice', ...input.payload },
         createdAt,
       });
     } catch (error) {

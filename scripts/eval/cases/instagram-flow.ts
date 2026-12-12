@@ -45,10 +45,13 @@ import {
   instagramToInboundTurn,
   type InstagramInboundJobPayload,
 } from '../../../src/instagram/jobs';
-import type {
-  InstagramCall,
-  InstagramProfile,
-  InstagramTransport,
+import type { OutboundInteractive } from '../../../src/channels/channel.types';
+import {
+  InstagramApiError,
+  instagramMessagePayload,
+  type InstagramCall,
+  type InstagramProfile,
+  type InstagramTransport,
 } from '../../../src/instagram/transport';
 import { assert, assertEqual } from '../assert';
 
@@ -58,7 +61,14 @@ import { assert, assertEqual } from '../assert';
  */
 
 class FakeInstagramTransport implements InstagramTransport {
-  readonly sent: Array<{ to: string; body: string; mid: string }> = [];
+  readonly sent: Array<{
+    to: string;
+    body: string;
+    mid: string;
+    interactive?: OutboundInteractive;
+  }> = [];
+  /** Reject the next interactive send with this Graph error code (then clear). */
+  rejectInteractive: number | null = null;
   readonly actions: string[] = [];
   /** Fail the send with this 1-based index once (a network blip). */
   failOnSend: number | null = null;
@@ -72,6 +82,19 @@ class FakeInstagramTransport implements InstagramTransport {
     }
     const mid = `mid.fake.${this.sent.length + 1}`;
     this.sent.push({ to: call.to, body, mid });
+    return Promise.resolve(mid);
+  }
+
+  sendInteractive(call: InstagramCall, message: OutboundInteractive): Promise<string | null> {
+    if (this.rejectInteractive !== null) {
+      const code = this.rejectInteractive;
+      this.rejectInteractive = null;
+      return Promise.reject(new InstagramApiError('Invalid parameter', 400, code));
+    }
+    // Same shape the real transport would post; throws for kinds Instagram lacks.
+    instagramMessagePayload(message);
+    const mid = `mid.fake.${this.sent.length + 1}`;
+    this.sent.push({ to: call.to, body: message.body, mid, interactive: message });
     return Promise.resolve(mid);
   }
 
@@ -199,8 +222,6 @@ export const instagramFlowCase = {
         whatsappEnabled: false,
         whatsappDisplayName: null,
         whatsappPhoneNumberId: null,
-        flowEnabled: false,
-        flowId: null,
         instagramEnabled: true,
         instagramAccountId: accountId,
         instagramUsername: 'eval.hotel',

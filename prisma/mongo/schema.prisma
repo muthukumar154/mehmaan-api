@@ -146,9 +146,19 @@ type HotelPersona {
   greeting       String?
   signOff        String?
   welcomeImageUrl String?
+  /// Send the welcome (greeting + media) before the first reply to a new guest.
+  welcomeEnabled Boolean?
+  welcomeMedia   HotelWelcomeMedia?
   defaultLocale  String
   locales        String[]
   useEmoji       Boolean
+}
+
+/// One uploaded file (StoredFile) sent with the welcome message.
+type HotelWelcomeMedia {
+  fileId String
+  kind   String // image | video | pdf
+  name   String
 }
 
 type HotelProvider {
@@ -157,12 +167,40 @@ type HotelProvider {
   showPrices     Boolean
 }
 
+/// Agent behaviour switches. Optional on the hotel so existing documents need
+/// no backfill: a missing value means the legacy single-prompt agent.
+type HotelAgent {
+  /// Route turns to specialist agents (router + Info/Booking/Escalation/Smalltalk).
+  orchestrator    Boolean           @default(false)
+  /// Model calls allowed per orchestrated turn (clamped 2–4; default 3).
+  maxModelCalls   Int?
+  /// Below this confidence an escalation counts as a knowledge gap (0.1–0.9; default 0.5).
+  confidenceFloor Float?
+  /// Check Info answers against the hotel material with one extra model call (default on).
+  verifyAnswers   Boolean           @default(true)
+  specialists     HotelSpecialists?
+}
+
+/// Per-specialist overrides. Info and Escalation cannot be disabled.
+type HotelSpecialists {
+  info       HotelSpecialist?
+  booking    HotelSpecialist?
+  escalation HotelSpecialist?
+  smalltalk  HotelSpecialist?
+}
+
+type HotelSpecialist {
+  enabled      Boolean @default(true)
+  /// Hotel-specific guidance appended to the agent's prompt (max 1,000 chars).
+  instructions String?
+  /// Reply token budget override (clamped 100–1000).
+  maxTokens    Int?
+}
+
 type HotelChannel {
   whatsappEnabled         Boolean
   whatsappDisplayName     String?
   whatsappPhoneNumberId   String?
-  flowEnabled             Boolean
-  flowId                  String?
   instagramEnabled        Boolean @default(false)
   // Instagram professional account id (webhook entry.id / user_id from /me).
   instagramAccountId      String?
@@ -182,6 +220,7 @@ model Hotel {
   persona HotelPersona
   provider HotelProvider
   channel  HotelChannel
+  agent    HotelAgent?
 
   kbVersion      Int       @default(0)
   lastIngestedAt DateTime?
@@ -204,6 +243,7 @@ model HotelSecret {
   instagramTokenNeverExpires Boolean?
   djuboApiKey              String?
   djuboHotelId             String?
+  djuboTaHotelId           String?
   updatedAt                DateTime @updatedAt
 
   @@map("hotel_secrets")
@@ -266,6 +306,11 @@ model Conversation {
   facts              Json?
   botPaused          Boolean   @default(false)
   serviceWindowEndsAt DateTime?
+
+  // Sessions: staff resolve a chat (status "resolved"); the guest's next
+  // message starts a new session with a fresh bot memory and a new enquiry.
+  resolvedAt       DateTime?
+  sessionStartedAt DateTime?
 
   // Staff ownership. Independent of `handoff`: assigning a conversation says
   // who is dealing with it, while a handoff says the bot has stopped.
@@ -376,6 +421,10 @@ model Inquiry {
   notes    String?
   provider InquiryProviderRef?
 
+  // From the booking form: one age per child (0 = under 1) and free text.
+  childAges       Int[]
+  specialRequests String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -432,6 +481,12 @@ model KnowledgeGap {
   status        String   @default("open")
   conversationId String?
   resolvedSourceId String?
+  /// The staff answer. Kept when the gap reopens, as a draft to edit.
+  answer        String?
+  answeredAt    DateTime?
+  answeredBy    String?
+  /// Set when a guest asked again after it was answered: the answer did not help.
+  reaskedAt     DateTime?
   lastAskedAt   DateTime @default(now())
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -511,4 +566,80 @@ model DemoRequest {
 
   @@index([status, createdAt])
   @@map("demo_requests")
+}
+
+// A guest's link to the booking form (/book/<token>). Only the token's hash is
+// stored; the link is reusable until it expires (24 hours).
+model BookingLink {
+  id              String    @id @map("_id")
+  tokenHash       String    @unique
+  hotelId         String
+  conversationId  String
+  channel         String
+  expiresAt       DateTime
+  submissions     Int       @default(0)
+  lastSubmittedAt DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([conversationId, createdAt])
+  @@map("booking_links")
+}
+
+// ── Structured content (catalogue) ────────────────────────────────────
+// Hotel-defined categories (Rooms, Restaurants, Spa…) with items that carry
+// a card text, details, photos and PDFs. Answered deterministically before
+// the agents; every enabled item is mirrored into the knowledge base.
+
+model ContentCategory {
+  id          String   @id @map("_id")
+  hotelId     String
+  slug        String
+  name        String
+  description String?
+  enabled     Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([hotelId, slug])
+  @@index([hotelId, sortOrder])
+  @@map("content_categories")
+}
+
+type ContentAsset {
+  fileId  String
+  kind    String // image | pdf
+  caption String?
+}
+
+model ContentItem {
+  id               String         @id @map("_id")
+  hotelId          String
+  categoryId       String
+  title            String
+  shortDescription String
+  details          String         @default("")
+  enabled          Boolean        @default(true)
+  sortOrder        Int            @default(0)
+  assets           ContentAsset[]
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@index([hotelId, categoryId, sortOrder])
+  @@map("content_items")
+}
+
+model StoredFile {
+  id           String   @id @map("_id")
+  hotelId      String
+  kind         String // image | pdf
+  mimeType     String
+  size         Int
+  originalName String
+  storageKey   String
+  status       String   @default("pending") // pending | linked
+  createdAt    DateTime @default(now())
+
+  @@index([hotelId, status, createdAt])
+  @@map("stored_files")
 }

@@ -324,40 +324,55 @@ Instagram specifics:
 
 ### WhatsApp interactive replies
 
-The assistant may answer with buttons, a list, a CTA link or a WhatsApp Flow. The
-model proposes the choices; `src/channels/interactive.ts` decides whether they
-can be sent, and anything that does not fit becomes the same text reply.
+The assistant may answer with buttons, a list or a CTA link. The model proposes
+the choices; `src/channels/interactive.ts` decides whether they can be sent, and
+anything that does not fit becomes the same text reply.
 
 | Type | Used when | Limits | If it cannot be sent |
 |---|---|---|---|
 | Reply buttons | 1-3 clear choices | 3 buttons, title 20 chars | text |
 | List | 4-10 choices, mainly rooms | 10 rows, title 24, description 72 | text |
-| CTA URL | guest asks for the website or directions | label 20, URL must be a hotel link | text |
-| Flow | guest is ready to share stay details, and `flowEnabled` + `flowId` are set | body 1,024, CTA 30 | text |
+| CTA URL | website, directions, or the booking form | label 20, URL must be a hotel link or server-made | text with the link |
 
-- The prompt only mentions options, CTA and Flow when the channel can render
-  them, so Instagram and web chat stay text-only.
+- The prompt only mentions options, CTA and the booking form when the channel
+  can render them.
 - The planner is pure and deterministic: it drops duplicate or over-long
-  choices, validates the CTA against `contact.website` and `address.mapsUrl`,
-  and assigns stable ids `o1`, `o2`, ...
+  choices, validates the CTA against `contact.website`, `address.mapsUrl` and
+  server-made `payload.trustedLinks`, and assigns stable ids `o1`, `o2`, ...
 - `ChannelSendService` sends the planned message and stores what was offered in
-  `message.payload.interactive`. A permanent Meta rejection (an invalid row, an
-  unpublished Flow) falls back to text; a closed 24-hour window still fails
-  permanently because text would fail too.
+  `message.payload.interactive`. A permanent Meta rejection (an invalid row)
+  falls back to text; a closed 24-hour window still fails permanently because
+  text would fail too.
 - A tap is resolved against the message the guest replied to, never the latest
   proposal: `payload.choice` keeps the raw tap, and the model receives the
   stored `value` as the guest's text.
-- A completed static Flow arrives as `interactive.nfm_reply.response_json`.
-  Canonical fields are `check_in`, `check_out`, `adults`, `children`, `rooms`
-  and `room_type`; common aliases are accepted. The response becomes a readable
-  guest message, is merged into the stay (Flow wins over the model), and goes
-  through the same enquiry path.
 - The staff inbox shows the offered choices as read-only chips under the bot's
   message, and the raw tap on the guest's message.
 
-Flow sending needs a published Flow id and Meta business verification; without
-one the runtime still works and falls back to text. Data-exchange Flows with an
-encrypted endpoint are a later milestone.
+### Booking form (`/book/<token>`)
+
+Our own web page replaced the WhatsApp Flow. It collects dates, adults,
+children (with one age per child, 0-17), rooms, name, phone, email and special
+requests.
+
+- **Book a room** (welcome button, WhatsApp/Instagram) sends a link button to
+  the form straight away, with no model call. The model can also offer it by
+  returning `"bookingForm": true`; the server makes the link, never the model.
+- Links are 32 random bytes; only the SHA-256 is stored (`booking_links`). A
+  link is reusable for 24 hours (the reply window); each submission updates the
+  same enquiry.
+- `GET/POST /api/public/book/:token` (public, rate limited) serves the page.
+  A submission is stored as a guest message of type `form`, then saved on the
+  enquiry (`guest`, `stay`, `childAges`, `specialRequests`) and the lead, and
+  answered by the bot on the chat's channel. Past the 24-hour window nothing is
+  sent; the chat is handed to staff (`booking_form_window_closed`).
+- The website widget opens the same form in its panel and posts to
+  `POST /api/hotels/:slug/chat/booking`, answered like a chat message.
+- The page lives in mehmaan-web. Guests must reach it on a public URL:
+  `BOOKING_PAGE_BASE_URL` (default `APP_BASE_URL`). In dev, `pnpm start:dev`
+  sets `WEB_PROXY=true`, so the API forwards `/book` and the web app's assets
+  to `WEB_BASE_URL` and the page works on the ngrok domain. In production,
+  point `BOOKING_PAGE_BASE_URL` at the web app's own domain instead.
 
 ## API (workspace)
 

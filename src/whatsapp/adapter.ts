@@ -6,12 +6,13 @@ import type {
   InteractiveLimits,
   OutboundInteractive,
 } from '../channels/channel.types';
+import type { OutboundRich, RichLimits } from '../channels/rich';
 import { HotelSecretService } from '../hotels/hotel-secret.service';
 import { PermanentJobError } from '../jobs/errors';
 import { WhatsAppApiError, WHATSAPP_TRANSPORT, type WhatsAppTransport } from './transport';
 
 /** Meta's limits for one interactive message. */
-const INTERACTIVE_LIMITS: InteractiveLimits = {
+export const WHATSAPP_INTERACTIVE_LIMITS: InteractiveLimits = {
   bodyChars: 1_024,
   maxButtons: 3,
   buttonTitleChars: 20,
@@ -20,7 +21,22 @@ const INTERACTIVE_LIMITS: InteractiveLimits = {
   rowDescriptionChars: 72,
   listButtonChars: 20,
   ctaLabelChars: 20,
-  flowCtaChars: 30,
+  buttonHeader: true,
+};
+
+/** Carousel, photo and document limits (raw interactive carousel). */
+export const WHATSAPP_RICH_LIMITS: RichLimits = {
+  maxCards: 10,
+  minCards: 2,
+  singleCard: true,
+  cardTitleChars: 60,
+  cardSubtitleChars: 120,
+  cardButtonChars: 20,
+  cardsHaveBody: true,
+  cardBodyChars: 1_024,
+  captionChars: 1_024,
+  document: true,
+  textChars: 4_096,
 };
 
 /** WhatsApp Cloud API as a channel of the shared messaging pipeline. */
@@ -29,12 +45,16 @@ export class WhatsAppChannelAdapter implements ChannelAdapter {
   readonly channel = 'whatsapp' as const;
   readonly maxTextLength = 4_096;
   readonly maxReplyChars = null;
-  readonly interactive = INTERACTIVE_LIMITS;
+  readonly interactive = WHATSAPP_INTERACTIVE_LIMITS;
+  /** Only when the transport can send catalogue messages. */
+  readonly rich: RichLimits | null;
 
   constructor(
     @Inject(WHATSAPP_TRANSPORT) private readonly transport: WhatsAppTransport,
     private readonly secrets: HotelSecretService,
-  ) {}
+  ) {
+    this.rich = transport.sendRich ? WHATSAPP_RICH_LIMITS : null;
+  }
 
   async target(hotel: Hotel, to: string): Promise<ChannelTarget> {
     const accountId = hotel.channel.whatsappPhoneNumberId;
@@ -63,6 +83,21 @@ export class WhatsAppChannelAdapter implements ChannelAdapter {
     message: OutboundInteractive,
   ): Promise<string | null> {
     const result = await this.transport.sendInteractive({
+      phoneNumberId: target.accountId,
+      token: target.token,
+      to: target.to,
+      message,
+    });
+    return result.providerMessageId;
+  }
+
+  async sendRich(target: ChannelTarget, message: OutboundRich): Promise<string | null> {
+    if (!this.transport.sendRich)
+      throw new Error('This WhatsApp transport cannot send rich messages.');
+    if (message.kind === 'text' || message.kind === 'link' || message.kind === 'photoButton') {
+      throw new Error(`${message.kind} is not a rich WhatsApp message.`);
+    }
+    const result = await this.transport.sendRich({
       phoneNumberId: target.accountId,
       token: target.token,
       to: target.to,

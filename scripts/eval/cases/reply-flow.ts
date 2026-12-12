@@ -61,8 +61,6 @@ const HOTEL_DEFAULTS = {
     whatsappEnabled: false,
     whatsappDisplayName: null,
     whatsappPhoneNumberId: null,
-    flowEnabled: false,
-    flowId: null,
   },
   address: {
     line1: null,

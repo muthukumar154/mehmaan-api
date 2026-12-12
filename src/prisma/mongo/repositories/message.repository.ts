@@ -26,6 +26,15 @@ export class MessageRepository {
     return this.client.message.findUnique({ where: { id } });
   }
 
+  /** The conversation's most recent replies, newest first. */
+  recentOutbound(conversationId: string, take = 6): Promise<Message[]> {
+    return this.client.message.findMany({
+      where: { conversationId, direction: 'outbound' },
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+  }
+
   /**
    * The reply produced for an inbound message, if any. Used to make a retried
    * inbound job idempotent: the message is already stored, but the answer may
@@ -55,6 +64,18 @@ export class MessageRepository {
       .then((result) => result.count);
   }
 
+  /** Agent replies across a hotel, newest first. Read-only; used by the QA export. */
+  listAgentRepliesForHotel(
+    hotelId: string,
+    params: { since: Date; take?: number },
+  ): Promise<Message[]> {
+    return this.client.message.findMany({
+      where: { hotelId, role: 'agent', createdAt: { gte: params.since } },
+      orderBy: { createdAt: 'desc' },
+      take: params.take ?? 500,
+    });
+  }
+
   listByConversation(
     conversationId: string,
     params: { take?: number; before?: Date } = {},
@@ -79,6 +100,11 @@ export class MessageRepository {
         OR: [{ providerMessageId }, { providerMessageIds: { has: providerMessageId } }],
       },
     });
+  }
+
+  /** Forgets delivered parts, before a different message is sent in their place. */
+  async resetParts(id: string): Promise<void> {
+    await this.client.message.update({ where: { id }, data: { providerMessageIds: [] } });
   }
 
   /** Records one delivered part of a split send; the list is the resume point. */

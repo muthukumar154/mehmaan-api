@@ -29,6 +29,20 @@ export interface ChunkWrite {
   embedding: number[];
 }
 
+/**
+ * Hotel ids starting with this are synthetic eval hotels. The shared
+ * ingestion worker never claims their jobs; evals drain them themselves.
+ */
+export const EVAL_HOTEL_PREFIX = 'kb-eval-';
+
+export interface ClaimedJob {
+  id: string;
+  sourceId: string;
+  hotelId: string;
+  attempts: number;
+  maxAttempts: number;
+}
+
 export interface SourceInput {
   hotelId: string;
   type: string;
@@ -58,9 +72,40 @@ export function parseVectorLiteral(value: string): number[] {
   return parsed;
 }
 
+/** pgvector added iterative index scans in 0.8.0. */
+export function supportsIterativeScan(version: string | null): boolean {
+  if (!version) return false;
+  const [major, minor] = version.split('.').map((part) => Number.parseInt(part, 10));
+  if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
+  return major > 0 || minor >= 8;
+}
+
+export interface VectorScanPlan {
+  iterative: boolean;
+  /** `SET LOCAL` statements; values are computed integers, never user input. */
+  settings: string[];
+}
+
+/** Session settings for a hotel-filtered HNSW search. Pure, for the eval. */
+export function vectorScanPlan(version: string | null, limit: number): VectorScanPlan {
+  const efSearch = Math.min(1_000, Math.max(100, Math.trunc(limit) * 4));
+  if (supportsIterativeScan(version)) {
+    return {
+      iterative: true,
+      settings: [
+        `SET LOCAL hnsw.ef_search = ${efSearch}`,
+        'SET LOCAL hnsw.iterative_scan = relaxed_order',
+        'SET LOCAL hnsw.max_scan_tuples = 20000',
+      ],
+    };
+  }
+  return { iterative: false, settings: [`SET LOCAL hnsw.ef_search = ${efSearch}`] };
+}
+
 @Injectable()
 export class KnowledgeRepository {
   private readonly client = kbClient;
+  private vectorVersion: Promise<string | null> | null = null;
 
   // ── Sources ─────────────────────────────────────────────────────────
 
@@ -107,9 +152,131 @@ export class KnowledgeRepository {
         // Inactive until its chunks are written, so retrieval never sees a
         // half-built source.
         active: false,
+        status: 'processing',
         metadata: input.metadata,
       },
     });
+  }
+
+  findSource(id: string): Promise<KnowledgeSource | null> {
+    return this.client.knowledgeSource.findUnique({ where: { id } });
+  }
+
+  async updateSourceMetadata(id: string, metadata: Prisma.InputJsonValue): Promise<void> {
+    await this.client.knowledgeSource.update({ where: { id }, data: { metadata } });
+  }
+
+  async markSourceFailed(id: string, reason: string): Promise<void> {
+    await this.client.knowledgeSource.updateMany({
+      where: { id, status: 'processing' },
+      data: { status: 'failed', active: false, failureReason: reason.slice(0, 500) },
+    });
+  }
+
+  /** Clears chunks left by an attempt that failed before promotion. */
+  async deleteChunks(sourceId: string): Promise<void> {
+    await this.client.knowledgeChunk.deleteMany({ where: { sourceId } });
+  }
+
+  // ── Ingestion jobs ──────────────────────────────────────────────────
+
+  /**
+   * Due times are always the database's clock: the claim compares them with
+   * now(), and an app server running a second ahead would otherwise queue a
+   * job that is not due yet.
+   */
+  async enqueueJob(sourceId: string, hotelId: string): Promise<string> {
+    const rows = await this.client.$queryRaw<Array<{ id: string }>>`
+      INSERT INTO knowledge_ingestion_jobs (source_id, hotel_id, status, next_attempt_at, created_at, updated_at)
+      VALUES (${sourceId}::uuid, ${hotelId}, 'pending', now(), now(), now())
+      RETURNING id::text AS id
+    `;
+    return rows[0].id;
+  }
+
+  /**
+   * Claims the oldest due job, or one whose lease ran out (a crashed worker).
+   * `FOR UPDATE SKIP LOCKED` makes the claim atomic across processes, so two
+   * workers can never pick the same job.
+   */
+  async claimJob(leaseMs: number, hotelId?: string): Promise<ClaimedJob | null> {
+    // Scoped claims are for evals and scripts that must never touch another
+    // hotel's jobs. The shared worker claims across all hotels except the
+    // synthetic eval hotels: their data must never be embedded for real.
+    const scope = hotelId
+      ? Prisma.sql`AND hotel_id = ${hotelId}`
+      : Prisma.sql`AND hotel_id NOT LIKE ${`${EVAL_HOTEL_PREFIX}%`}`;
+    const rows = await this.client.$queryRaw<ClaimedJob[]>`
+      UPDATE knowledge_ingestion_jobs
+      SET status = 'running',
+          attempts = attempts + 1,
+          lease_until = now() + (${leaseMs}::int * interval '1 millisecond'),
+          updated_at = now()
+      WHERE id = (
+        SELECT id FROM knowledge_ingestion_jobs
+        WHERE ((status = 'pending' AND next_attempt_at <= now())
+           OR (status = 'running' AND lease_until < now()))
+          ${scope}
+        ORDER BY created_at
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+      )
+      RETURNING id::text AS id, source_id::text AS "sourceId", hotel_id AS "hotelId",
+                attempts, max_attempts AS "maxAttempts"
+    `;
+    return rows[0] ?? null;
+  }
+
+  async extendLease(jobId: string, leaseMs: number): Promise<void> {
+    await this.client.$executeRaw`
+      UPDATE knowledge_ingestion_jobs
+      SET lease_until = now() + (${leaseMs}::int * interval '1 millisecond'), updated_at = now()
+      WHERE id = ${jobId}::uuid AND status = 'running'
+    `;
+  }
+
+  async completeJob(jobId: string): Promise<void> {
+    await this.client.knowledgeIngestionJob.update({
+      where: { id: jobId },
+      data: { status: 'done', leaseUntil: null, lastError: null },
+    });
+  }
+
+  /** `retryInMs` null means give up. The delay runs on the database clock. */
+  async failJob(jobId: string, error: string, retryInMs: number | null): Promise<void> {
+    const message = error.slice(0, 1_000);
+    if (retryInMs === null) {
+      await this.client.$executeRaw`
+        UPDATE knowledge_ingestion_jobs
+        SET status = 'failed', lease_until = NULL, last_error = ${message}, updated_at = now()
+        WHERE id = ${jobId}::uuid
+      `;
+      return;
+    }
+    await this.client.$executeRaw`
+      UPDATE knowledge_ingestion_jobs
+      SET status = 'pending', lease_until = NULL, last_error = ${message},
+          next_attempt_at = now() + (${retryInMs}::int * interval '1 millisecond'),
+          updated_at = now()
+      WHERE id = ${jobId}::uuid
+    `;
+  }
+
+  /** Puts a failed version back in the queue. */
+  async requeueSource(source: KnowledgeSource): Promise<string> {
+    await this.client.knowledgeSource.update({
+      where: { id: source.id },
+      data: { status: 'processing', failureReason: null, active: false },
+    });
+    return this.enqueueJob(source.id, source.hotelId);
+  }
+
+  async jobCounts(): Promise<Record<string, number>> {
+    const groups = await this.client.knowledgeIngestionJob.groupBy({
+      by: ['status'],
+      _count: { _all: true },
+    });
+    return Object.fromEntries(groups.map((group) => [group.status, group._count._all]));
   }
 
   insertChunks(chunks: ChunkWrite[]): Promise<number> {
@@ -134,38 +301,69 @@ export class KnowledgeRepository {
   /**
    * Activates a fully-written source and retires every other version of the
    * same external key in one transaction, so retrieval switches atomically.
+   *
+   * Versions can finish out of order (a big document edited twice in quick
+   * succession). A version never replaces a newer one that is live or still
+   * processing: it is marked superseded instead. A version staff removed or
+   * that already failed while this ran is left alone ('gone').
    */
   async promoteSource(input: {
     hotelId: string;
     externalKey: string;
     sourceId: string;
-  }): Promise<void> {
-    await this.client.$transaction(async (tx) => {
+  }): Promise<'active' | 'superseded' | 'gone'> {
+    return this.client.$transaction(async (tx) => {
+      const self = await tx.knowledgeSource.findUnique({ where: { id: input.sourceId } });
+      if (!self || self.status !== 'processing') return 'gone';
+
+      const newer = await tx.knowledgeSource.findFirst({
+        where: {
+          hotelId: input.hotelId,
+          externalKey: input.externalKey,
+          version: { gt: self.version },
+          status: { in: ['processing', 'active'] },
+        },
+        select: { id: true },
+      });
+      if (newer) {
+        await tx.knowledgeSource.update({
+          where: { id: self.id },
+          data: { status: 'superseded', active: false },
+        });
+        await tx.knowledgeChunk.updateMany({
+          where: { sourceId: self.id },
+          data: { active: false },
+        });
+        return 'superseded';
+      }
+
       const previous = await tx.knowledgeSource.findMany({
         where: {
           hotelId: input.hotelId,
           externalKey: input.externalKey,
           id: { not: input.sourceId },
+          OR: [{ active: true }, { status: 'active' }],
         },
         select: { id: true },
       });
 
       await tx.knowledgeSource.update({
         where: { id: input.sourceId },
-        data: { active: true },
+        data: { active: true, status: 'active', failureReason: null },
       });
 
       if (previous.length) {
         const ids = previous.map((source) => source.id);
         await tx.knowledgeSource.updateMany({
           where: { id: { in: ids } },
-          data: { active: false },
+          data: { active: false, status: 'superseded' },
         });
         await tx.knowledgeChunk.updateMany({
           where: { sourceId: { in: ids } },
           data: { active: false },
         });
       }
+      return 'active';
     });
   }
 
@@ -178,10 +376,18 @@ export class KnowledgeRepository {
 
     const ids = sources.map((source) => source.id);
     return this.client.$transaction(async (tx) => {
-      await tx.knowledgeSource.updateMany({ where: { id: { in: ids } }, data: { active: false } });
+      await tx.knowledgeSource.updateMany({
+        where: { id: { in: ids } },
+        data: { active: false, status: 'removed' },
+      });
       await tx.knowledgeChunk.updateMany({
         where: { sourceId: { in: ids } },
         data: { active: false },
+      });
+      // A queued version must not come back to life after the delete.
+      await tx.knowledgeIngestionJob.updateMany({
+        where: { sourceId: { in: ids }, status: { in: ['pending', 'running'] } },
+        data: { status: 'failed', lastError: 'source removed' },
       });
       return ids.length;
     });
@@ -203,30 +409,86 @@ export class KnowledgeRepository {
 
   // ── Retrieval ───────────────────────────────────────────────────────
 
+  /** Installed pgvector version, read once per process; null when unknown. */
+  pgvectorVersion(): Promise<string | null> {
+    this.vectorVersion ??= this.client.$queryRaw<Array<{ version: string }>>`
+        SELECT extversion AS version FROM pg_extension WHERE extname = 'vector'
+      `
+      .then((rows) => rows[0]?.version ?? null)
+      .catch(() => {
+        // Retry the lookup next time rather than caching a transient failure.
+        this.vectorVersion = null;
+        return null;
+      });
+    return this.vectorVersion;
+  }
+
+  /**
+   * Nearest chunks for one hotel.
+   *
+   * The HNSW index covers every hotel, and the `hotel_id` filter is applied to
+   * what the index returns. With plain HNSW only `ef_search` (default 40)
+   * neighbours come back before filtering, so a hotel whose chunks are not
+   * among the global nearest gets too few results, or none. pgvector 0.8+
+   * keeps scanning until the filtered LIMIT is met (iterative scan); older
+   * versions get a wider ef_search instead. Settings are `SET LOCAL`, so they
+   * never leak to other queries on a pooled connection.
+   *
+   * Only chunks embedded with `model` are compared: vectors from different
+   * models are not comparable even when the dimensions match.
+   */
   async searchVector(
     hotelId: string,
     embedding: number[],
     limit: number,
+    model: string,
   ): Promise<RetrievedChunk[]> {
     const vector = toVectorLiteral(embedding);
-    return this.client.$queryRaw<RetrievedChunk[]>`
-      SELECT
-        c.id::text                AS id,
-        c.source_id::text         AS "sourceId",
-        s.title                   AS "sourceTitle",
-        s.type                    AS "sourceType",
-        c.chunk_index::int        AS "chunkIndex",
-        c.content                 AS content,
-        (1 - (c.embedding <=> ${vector}::vector))::float8 AS score
-      FROM knowledge_chunks c
-      JOIN knowledge_sources s ON s.id = c.source_id
-      WHERE c.hotel_id = ${hotelId}
-        AND c.active
-        AND s.active
-        AND c.embedding IS NOT NULL
-      ORDER BY c.embedding <=> ${vector}::vector
-      LIMIT ${limit}
+    const plan = vectorScanPlan(await this.pgvectorVersion(), limit);
+
+    return this.client.$transaction(async (tx) => {
+      for (const statement of plan.settings) await tx.$executeRawUnsafe(statement);
+      // MATERIALIZED keeps the index scan intact; relaxed_order can return
+      // rows slightly out of order, so the outer query sorts them again.
+      return tx.$queryRaw<RetrievedChunk[]>`
+        WITH nearest AS MATERIALIZED (
+          SELECT
+            c.id, c.source_id, s.title, s.type, c.chunk_index, c.content,
+            c.embedding <=> ${vector}::vector AS distance
+          FROM knowledge_chunks c
+          JOIN knowledge_sources s ON s.id = c.source_id
+          WHERE c.hotel_id = ${hotelId}
+            AND c.active
+            AND s.active
+            AND c.embedding IS NOT NULL
+            AND s.metadata->>'embeddingModel' = ${model}
+          ORDER BY distance
+          LIMIT ${limit}
+        )
+        SELECT
+          id::text           AS id,
+          source_id::text    AS "sourceId",
+          title              AS "sourceTitle",
+          type               AS "sourceType",
+          chunk_index::int   AS "chunkIndex",
+          content,
+          (1 - distance)::float8 AS score
+        FROM nearest
+        ORDER BY distance, id
+      `;
+    });
+  }
+
+  /** Live sources embedded with a different model than the one in use. */
+  async countModelMismatch(hotelId: string, model: string): Promise<number> {
+    const rows = await this.client.$queryRaw<Array<{ count: bigint }>>`
+      SELECT COUNT(*)::bigint AS count
+      FROM knowledge_sources
+      WHERE hotel_id = ${hotelId}
+        AND active
+        AND COALESCE(metadata->>'embeddingModel', '') <> ${model}
     `;
+    return Number(rows[0]?.count ?? 0);
   }
 
   async searchFullText(hotelId: string, query: string, limit: number): Promise<RetrievedChunk[]> {
@@ -343,6 +605,55 @@ export class KnowledgeRepository {
     });
   }
 
+  /** Live versions, for one hotel or all of them (reindexing). */
+  listLiveSources(hotelId?: string) {
+    return this.client.knowledgeSource.findMany({
+      where: { active: true, status: 'active', ...(hotelId ? { hotelId } : {}) },
+      orderBy: [{ hotelId: 'asc' }, { externalKey: 'asc' }],
+    });
+  }
+
+  listOverrides(hotelId: string) {
+    return this.client.knowledgeOverride.findMany({
+      where: { hotelId },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  findOverride(hotelId: string, id: string) {
+    return this.client.knowledgeOverride.findFirst({ where: { id, hotelId } });
+  }
+
+  updateOverride(
+    id: string,
+    data: {
+      title?: string;
+      body?: string;
+      effectiveFrom?: Date | null;
+      effectiveTo?: Date | null;
+      active?: boolean;
+    },
+  ) {
+    return this.client.knowledgeOverride.update({ where: { id }, data });
+  }
+
+  async deleteOverride(hotelId: string, id: string): Promise<number> {
+    const result = await this.client.knowledgeOverride.deleteMany({ where: { id, hotelId } });
+    return result.count;
+  }
+
+  /** Notices live now or scheduled to start: the ones that count toward the limit. */
+  countOpenOverrides(hotelId: string, exceptId?: string): Promise<number> {
+    return this.client.knowledgeOverride.count({
+      where: {
+        hotelId,
+        active: true,
+        ...(exceptId ? { id: { not: exceptId } } : {}),
+        OR: [{ effectiveTo: null }, { effectiveTo: { gt: new Date() } }],
+      },
+    });
+  }
+
   async deleteOverrides(hotelId: string): Promise<number> {
     const result = await this.client.knowledgeOverride.deleteMany({ where: { hotelId } });
     return result.count;
@@ -357,6 +668,8 @@ export class KnowledgeRepository {
 
   /** Test/teardown helper: removes every KB row for a hotel. */
   async deleteHotelData(hotelId: string): Promise<void> {
+    await this.client.knowledgeIngestionJob.deleteMany({ where: { hotelId } });
+    await this.client.knowledgeAnswerCache.deleteMany({ where: { hotelId } });
     await this.client.knowledgeOverride.deleteMany({ where: { hotelId } });
     await this.client.knowledgeSource.deleteMany({ where: { hotelId } });
   }

@@ -33,6 +33,16 @@ export interface ProviderQuote {
   nightlyRate: number;
   currency: string;
   quotedAt: Date;
+  /** Room photos from the provider (https), for room cards. */
+  photos?: string[];
+  description?: string | null;
+  ratePlanName?: string | null;
+  /** Whole stay including tax, when the provider gives it. */
+  totalPrice?: number | null;
+  /** The provider's own booking page for this exact rate and stay (https). */
+  bookingUrl?: string | null;
+  /** Rooms of this type still free for the stay, when the provider says. */
+  roomsRemaining?: number | null;
 }
 
 export interface ProviderHandle {
@@ -42,6 +52,11 @@ export interface ProviderHandle {
   readonly connected: boolean;
   /** Null means "cannot quote", never "sold out". */
   requestQuote(request: StayRequest): Promise<ProviderQuote | null>;
+  /**
+   * Every room available for the stay, one entry per room at its cheapest
+   * rate, cheapest first. Empty means "cannot say", never "sold out".
+   */
+  requestOptions?(request: StayRequest): Promise<ProviderQuote[]>;
 }
 
 /**

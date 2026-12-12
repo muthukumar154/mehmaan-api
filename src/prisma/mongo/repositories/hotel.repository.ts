@@ -27,6 +27,24 @@ export class HotelRepository {
     return this.findActiveByChannelField('channel.instagramAccountId', accountId);
   }
 
+  /**
+   * The id of any hotel (active or not) holding this channel id, so two hotels
+   * can never claim the same WhatsApp number or Instagram account.
+   */
+  async findIdByChannelField(
+    path: 'channel.whatsappPhoneNumberId' | 'channel.instagramAccountId',
+    value: string,
+  ): Promise<string | null> {
+    const result = (await this.client.$runCommandRaw({
+      find: 'hotels',
+      filter: { [path]: value },
+      projection: { _id: 1 },
+      limit: 1,
+    })) as { cursor?: { firstBatch?: Array<{ _id?: unknown }> } };
+    const id = result.cursor?.firstBatch?.[0]?._id;
+    return typeof id === 'string' ? id : null;
+  }
+
   private async findActiveByChannelField(path: string, value: string): Promise<Hotel | null> {
     const result = (await this.client.$runCommandRaw({
       find: 'hotels',

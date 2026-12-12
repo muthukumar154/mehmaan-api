@@ -8,3 +8,7 @@ coverage/
 *.log
 .DS_Store
 .runtime/
+
+# QA cases and reports hold (redacted) guest messages: keep them local.
+scripts/qa/cases/
+scripts/qa/reports/

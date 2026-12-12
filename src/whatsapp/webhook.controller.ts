@@ -13,7 +13,6 @@ import {
 import type { Request, Response } from 'express';
 import { Public } from '../auth/decorators';
 import { ConfigService } from '../config/config.service';
-import type { Prisma } from '../generated/prisma-mongo';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { OutboxJobRepository } from '../prisma/mongo/repositories/outbox.repository';
 import { WebhookEventRepository } from '../prisma/mongo/repositories/ops.repository';
@@ -107,20 +106,21 @@ export class WhatsAppWebhookController {
         continue;
       }
 
-      const { created } = await this.events.recordOnce({
+      const { queue } = await this.events.recordOnce({
         provider: 'whatsapp',
         eventId: message.waMessageId,
         hotelId: hotel.id,
         payload: { kind: 'message', type: message.rawType, waId: message.waId },
       });
-      if (!created) {
+      // A redelivery of an event that never reached the queue goes through.
+      if (!queue) {
         duplicates += 1;
         continue;
       }
 
       await this.jobs.enqueue({
         type: WHATSAPP_INBOUND_JOB,
-        payload: toInboundJobPayload(hotel.id, message) as unknown as Prisma.InputJsonValue,
+        payload: toInboundJobPayload(hotel.id, message),
         idempotencyKey: `${WHATSAPP_INBOUND_JOB}:${message.waMessageId}`,
         orderingKey: inboundOrderingKey(hotel.id, message.waId),
       });
@@ -131,13 +131,14 @@ export class WhatsAppWebhookController {
       const eventId = whatsappStatusEventId(status);
       const hotel = await this.hotels.findByWhatsappPhoneNumberId(status.phoneNumberId);
 
-      const { created } = await this.events.recordOnce({
+      const { queue } = await this.events.recordOnce({
         provider: 'whatsapp',
         eventId,
         hotelId: hotel?.id ?? null,
         payload: { kind: 'status', status: status.status },
       });
-      if (!created) {
+      // A redelivery of an event that never reached the queue goes through.
+      if (!queue) {
         duplicates += 1;
         continue;
       }

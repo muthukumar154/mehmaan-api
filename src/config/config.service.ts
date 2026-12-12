@@ -31,6 +31,17 @@ export class ConfigService {
     return clean(this.env.APP_BASE_URL) ?? `http://localhost:${this.port}`;
   }
 
+  /** Local disk folder for uploaded content files (dev storage). */
+  get uploadDir(): string {
+    return clean(this.env.UPLOAD_DIR) ?? '.runtime/uploads';
+  }
+
+  /** Public URL of an uploaded file, as guests and Meta fetch it. */
+  mediaUrl(fileId: string, name: string): string {
+    const base = this.appBaseUrl.replace(/\/+$/, '');
+    return `${base}/media/${fileId}/${encodeURIComponent(name)}`;
+  }
+
   /**
    * Where staff read the workspace. Falls back to the first allowed CORS origin,
    * which is the web app in every environment we run, then to the local dev
@@ -38,6 +49,15 @@ export class ConfigService {
    */
   get webBaseUrl(): string {
     return clean(this.env.WEB_BASE_URL) ?? this.corsOrigins[0] ?? 'http://localhost:3001';
+  }
+
+  /** Origin guests open the booking form on; never a localhost the phone cannot reach. */
+  get bookingPageBaseUrl(): string {
+    return (clean(this.env.BOOKING_PAGE_BASE_URL) ?? this.appBaseUrl).replace(/\/+$/, '');
+  }
+
+  get webProxy(): boolean {
+    return this.env.WEB_PROXY;
   }
 
   get corsOrigins(): string[] {
@@ -109,6 +129,27 @@ export class ConfigService {
     return this.env.EMBEDDING_PROVIDER;
   }
 
+  /** Explicit cosine floor for vector-only matches; null means provider default. */
+  get kbMinSimilarity(): number | null {
+    return this.env.KB_MIN_SIMILARITY ?? null;
+  }
+
+  get kbIngestWorkerEnabled(): boolean {
+    return this.env.KB_INGEST_WORKER_ENABLED;
+  }
+
+  get kbAnswerCacheEnabled(): boolean {
+    return this.env.KB_ANSWER_CACHE_ENABLED;
+  }
+
+  get kbCacheSimilarity(): number {
+    return this.env.KB_CACHE_SIMILARITY;
+  }
+
+  get kbCacheTtlDays(): number {
+    return this.env.KB_CACHE_TTL_DAYS;
+  }
+
   get openAiApiKey(): string | undefined {
     return clean(this.env.OPENAI_API_KEY);
   }
@@ -156,6 +197,11 @@ export class ConfigService {
 
   get whatsappApiVersion(): string {
     return this.env.WHATSAPP_API_VERSION;
+  }
+
+  /** Djubo Direct API root; `/availability` is appended. */
+  get djuboBaseUrl(): string {
+    return this.env.DJUBO_BASE_URL.replace(/\/+$/, '');
   }
 
   get whatsappGraphBase(): string {

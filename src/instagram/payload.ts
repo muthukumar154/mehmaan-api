@@ -6,10 +6,12 @@ import type { InboundKind } from '../channels/channel.types';
  *   { object: 'instagram', entry: [{ id: <IG account id>, time, messaging: [{
  *       sender: { id }, recipient: { id }, timestamp,
  *       message: { mid, text?, attachments?, is_echo?, is_deleted?,
- *                  is_unsupported?, reply_to?: { story? } }
+ *                  is_unsupported?, reply_to?: { story? },
+ *                  quick_reply?: { payload } }
  *   }] }] }
  *
- * Only `message` events matter here. Reactions, read receipts, postbacks,
+ * `message` events and `postback` events (a tapped catalogue card button:
+ * `postback: { mid, title, payload }`) matter here. Reactions, read receipts,
  * deletions and unsupported messages are acknowledged and dropped.
  */
 
@@ -20,12 +22,14 @@ export interface InstagramInbound {
   userId: string;
   mid: string;
   receivedAt: Date;
-  kind: Exclude<InboundKind, 'unsupported' | 'flow'>;
+  kind: Exclude<InboundKind, 'unsupported'>;
   text: string | null;
   mediaType: string | null;
   /** Echoes carry the sending app's id when Meta provides it. */
   appId: string | null;
   rawType: string;
+  /** Payload of the quick-reply chip the guest tapped (our option id). */
+  choiceId: string | null;
 }
 
 export interface ParsedInstagramWebhook {
@@ -64,6 +68,7 @@ export function parseInstagramWebhook(body: unknown): ParsedInstagramWebhook {
 }
 
 function parseEvent(accountId: string, event: Json): InstagramInbound | null {
+  if (!isObject(event.message) && isObject(event.postback)) return parsePostback(accountId, event);
   const message = event.message;
   if (!isObject(message)) return null;
   if (message.is_deleted === true || message.is_unsupported === true) return null;
@@ -113,6 +118,35 @@ function parseEvent(accountId: string, event: Json): InstagramInbound | null {
     mediaType: kind === 'media' ? firstType : null,
     appId: str(message.app_id),
     rawType,
+    choiceId:
+      kind === 'text' && isObject(message.quick_reply) ? str(message.quick_reply.payload) : null,
+  };
+}
+
+/**
+ * A tapped card button. It reads as the guest typing the button title, with
+ * the card id as the choice so the pipeline resolves what the card meant.
+ */
+function parsePostback(accountId: string, event: Json): InstagramInbound | null {
+  const postback = event.postback as Json;
+  const sender = isObject(event.sender) ? str(event.sender.id) : null;
+  const payload = str(postback.payload);
+  if (!sender || sender === accountId || !payload) return null;
+  const title = str(postback.title) ?? payload;
+  return {
+    accountId,
+    userId: sender,
+    // Postbacks may arrive without a mid; the payload and time keep them unique.
+    mid:
+      str(postback.mid) ??
+      `postback_${sender}_${typeof event.timestamp === 'number' ? event.timestamp : Date.now()}`,
+    receivedAt: toDate(event.timestamp),
+    kind: 'text',
+    text: title,
+    mediaType: null,
+    appId: null,
+    rawType: 'postback',
+    choiceId: payload,
   };
 }
 

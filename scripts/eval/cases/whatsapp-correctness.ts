@@ -42,8 +42,6 @@ const HOTEL_DEFAULTS = {
     whatsappEnabled: true,
     whatsappDisplayName: 'Asha',
     whatsappPhoneNumberId: 'pnid-correctness-eval',
-    flowEnabled: false,
-    flowId: null,
   },
   address: {
     line1: null,

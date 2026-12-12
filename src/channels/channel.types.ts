@@ -1,4 +1,5 @@
 import type { Hotel } from '../generated/prisma-mongo';
+import type { OutboundRich, RichLimits } from './rich';
 
 /**
  * Contract between the shared conversation pipeline and a messaging channel.
@@ -26,10 +27,9 @@ export function sendJobType(channel: ChannelName): string {
  * - story: story mention or story reply, stored silently
  * - echo: a message the business sent from outside this app (e.g. staff typing
  *   in the Instagram app); stored as staff and pauses the bot
- * - flow: a completed WhatsApp Flow form, converted into booking details
  * - unsupported: anything the channel could not represent
  */
-export type InboundKind = 'text' | 'media' | 'story' | 'echo' | 'flow' | 'unsupported';
+export type InboundKind = 'text' | 'media' | 'story' | 'echo' | 'unsupported';
 
 export interface InboundTurn {
   channel: ChannelName;
@@ -54,10 +54,6 @@ export interface InboundTurn {
   choiceId: string | null;
   /** Provider id of the message being replied to (`context.id`). */
   replyToProviderMessageId: string | null;
-  /** Parsed `nfm_reply.response_json` for a completed Flow. */
-  flowResponse: Record<string, unknown> | null;
-  /** Raw `response_json` string, kept when it could not be parsed. */
-  flowResponseRaw: string | null;
 }
 
 export interface ChannelTarget {
@@ -90,22 +86,36 @@ export interface InteractiveLimits {
   rowDescriptionChars: number;
   listButtonChars: number;
   ctaLabelChars: number;
-  flowCtaChars: number;
+  /** Longest body a link button may carry, when stricter than bodyChars (Instagram). */
+  ctaBodyChars?: number;
+  /** True when reply buttons can carry a photo/video/PDF header (WhatsApp). */
+  buttonHeader?: boolean;
+}
+
+export interface InteractiveHeader {
+  kind: 'image' | 'video' | 'document';
+  url: string;
+  filename?: string | null;
 }
 
 /** A planned interactive message, independent of the provider payload. */
 export type OutboundInteractive =
-  | { kind: 'buttons'; body: string; options: InteractiveOption[] }
+  | {
+      kind: 'buttons';
+      body: string;
+      options: InteractiveOption[];
+      /** A photo, MP4 or PDF above the buttons (WhatsApp only; see `buttonHeader`). */
+      header?: InteractiveHeader | null;
+    }
   | { kind: 'list'; body: string; buttonLabel: string; options: InteractiveOption[] }
-  | { kind: 'cta_url'; body: string; cta: { label: string; url: string } }
-  | { kind: 'flow'; body: string; flow: { id: string; token: string; cta: string } };
+  | { kind: 'cta_url'; body: string; cta: { label: string; url: string } };
 
 /** What was actually offered, stored in the outbound message payload. */
 export interface StoredInteractive {
-  kind: OutboundInteractive['kind'];
+  /** `cards` is a catalogue carousel; its options resolve taps like buttons. */
+  kind: OutboundInteractive['kind'] | 'cards';
   options?: InteractiveOption[];
   cta?: { label: string; url: string };
-  flow?: { id: string; token: string; cta: string };
 }
 
 export interface ChannelAdapter {
@@ -128,6 +138,12 @@ export interface ChannelAdapter {
 
   /** Optional: channels without it always get the text fallback. */
   sendInteractive?(target: ChannelTarget, message: OutboundInteractive): Promise<string | null>;
+
+  /** Present when the channel can show catalogue cards, photos or PDFs. */
+  readonly rich?: RichLimits | null;
+
+  /** Sends one planned rich message (cards, image, document). Text and links use the other methods. */
+  sendRich?(target: ChannelTarget, message: OutboundRich): Promise<string | null>;
 
   /** Read receipt + typing indicator for the message being answered. */
   showTyping(target: ChannelTarget, providerMessageId: string): Promise<void>;

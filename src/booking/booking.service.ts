@@ -153,16 +153,121 @@ export class BookingService {
   }
 
   /**
+   * The enquiry linked to this conversation, if any. Guests can only see or
+   * change their own conversation's enquiry; there is no cross-conversation
+   * lookup on purpose.
+   */
+  currentInquiry(conversation: Conversation): Promise<Inquiry | null> {
+    return this.findLatest(conversation);
+  }
+
+  /**
+   * The guest asked to cancel. Only an open or quoted enquiry from this same
+   * conversation moves, to `lost` with a guest actor, so staff see who closed
+   * it and why. Won enquiries are a real booking and are left for staff.
+   */
+  async cancel(conversation: Conversation): Promise<Inquiry | null> {
+    const inquiry = await this.findLatest(conversation);
+    if (!inquiry || !OPEN_STATUSES.has(inquiry.status)) return null;
+    if (inquiry.conversationId && inquiry.conversationId !== conversation.id) return null;
+
+    return this.inquiries.transition({
+      inquiryId: inquiry.id,
+      toStatus: 'lost',
+      actorType: 'guest',
+      payload: { reason: 'guest_cancelled', channel: conversation.channel },
+    });
+  }
+
+  /**
+   * Stores a live provider quote on the enquiry it was shown for. Only an
+   * enquiry still being worked on is quoted; a closed one keeps its outcome.
+   */
+  async recordQuote(
+    inquiryId: string,
+    quote: {
+      provider: string;
+      quoteId: string;
+      roomName: string | null;
+      nightlyRate: number;
+      currency: string;
+      providerRoomId?: string | null;
+      ratePlanId?: string | null;
+    },
+  ): Promise<void> {
+    const inquiry = await this.inquiries.findById(inquiryId);
+    if (!inquiry || !OPEN_STATUSES.has(inquiry.status)) return;
+    await this.inquiries.attachQuote(inquiryId, {
+      providerRoomId: quote.providerRoomId ?? null,
+      name: quote.roomName,
+      ratePlanId: quote.ratePlanId ?? null,
+      nightlyRate: quote.nightlyRate,
+      currency: quote.currency,
+      quoteId: quote.quoteId,
+      providerType: quote.provider,
+    });
+  }
+
+  /**
+   * The guest confirmed the booking summary and was sent to the provider's
+   * booking page. Recorded on the enquiry and emailed to the front desk, so
+   * staff can follow up if the booking is not completed there.
+   */
+  async guestConfirmed(
+    hotel: Hotel,
+    conversation: Conversation,
+    summary: {
+      roomName: string;
+      ratePlanName: string | null;
+      total: number | null;
+      currency: string | null;
+      linkSent: boolean;
+    },
+  ): Promise<void> {
+    const inquiry = await this.findLatest(conversation);
+    if (!inquiry || !OPEN_STATUSES.has(inquiry.status)) return;
+    await this.inquiries.addEvent({
+      inquiryId: inquiry.id,
+      type: 'guest_confirmed',
+      actorType: 'guest',
+      payload: { ...summary, channel: conversation.channel },
+    });
+    const price =
+      summary.total && summary.currency ? ` (${summary.currency} ${summary.total} incl. tax)` : '';
+    await this.notify(
+      hotel,
+      conversation,
+      inquiry,
+      summary.linkSent
+        ? `The guest confirmed ${summary.roomName}${price} and was sent to the online booking page. Follow up if the booking does not come through.`
+        : `The guest confirmed ${summary.roomName}${price}. Please confirm the booking with them.`,
+    );
+  }
+
+  /** Forgets the chosen room on the open enquiry, so the guest can pick another. */
+  async clearRoom(conversation: Conversation): Promise<void> {
+    const inquiry = await this.findLatest(conversation);
+    if (inquiry && OPEN_STATUSES.has(inquiry.status) && inquiry.room)
+      await this.inquiries.clearRoom(inquiry.id);
+  }
+
+  /**
    * Emails the front desk. A notification failure is not the guest's problem:
    * the inquiry is already durable and the row can be re-queued by staff.
    */
-  private async notify(hotel: Hotel, conversation: Conversation, inquiry: Inquiry): Promise<void> {
+  private async notify(
+    hotel: Hotel,
+    conversation: Conversation,
+    inquiry: Inquiry,
+    notes?: string,
+  ): Promise<void> {
     try {
       await this.mail.notifyInquiry({
         hotel,
         inquiry,
         channel: conversation.channel,
         guestUsername: conversation.contact?.username ?? null,
+        ...(notes ? { notes } : {}),
       });
     } catch (error) {
       this.logger.warn(
@@ -176,7 +281,8 @@ export class BookingService {
       const linked = await this.inquiries.findById(conversation.inquiryId);
       if (linked) return linked;
     }
-    return this.inquiries.findLatestByConversation(conversation.id);
+    // A resolved chat started a new session: its earlier enquiries are closed history.
+    return this.inquiries.findLatestByConversation(conversation.id, conversation.sessionStartedAt);
   }
 
   /**

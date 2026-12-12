@@ -83,7 +83,7 @@ export const workspaceCase = {
       ingestion,
       audit,
     );
-    const publicRoutes = new PublicController(hotels, demoRequests);
+    const publicRoutes = new PublicController(hotels, demoRequests, config);
     const admin = new AdminController(
       hotels,
       organizations,
@@ -151,6 +151,14 @@ export const workspaceCase = {
       );
       assertEqual(updated.hotel.contact?.email ?? null, null, 'empty text clears a field');
       assertEqual(updated.hotel.provider.showPrices, true, 'price toggle saved');
+      assertEqual(updated.hotel.agent.orchestrator, false, 'specialist agents off by default');
+
+      // The specialist-agent switch is platform-only now (admin console).
+      await rejects(
+        () => hotelsController.update(hotel, owner, { orchestrator: true }),
+        BadRequestException,
+        'owners cannot switch specialist agents',
+      );
       await rejects(
         () => hotelsController.update(hotel, owner, { slug: 'hijack' }),
         BadRequestException,

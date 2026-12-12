@@ -79,6 +79,7 @@ export async function completeStructured<T>(options: {
   schema: ZodType<T>;
   maxTokens?: number;
   temperature?: number;
+  cacheKey?: string;
 }): Promise<StructuredResult<T>> {
   const request: CompletionRequest = {
     system: options.system,
@@ -86,6 +87,7 @@ export async function completeStructured<T>(options: {
     json: true,
     maxTokens: options.maxTokens,
     temperature: options.temperature,
+    ...(options.cacheKey ? { cacheKey: options.cacheKey } : {}),
   };
 
   const first = await options.model.complete(request);

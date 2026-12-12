@@ -1,4 +1,11 @@
-import { chunkFingerprint, chunkMarkdown, type Chunk } from '../../../src/knowledge/chunking';
+import {
+  CHUNKER_VERSION,
+  chunkFingerprint,
+  chunkMarkdown,
+  formatHeadingPath,
+  MAX_HEADING_PATH_CHARS,
+  type Chunk,
+} from '../../../src/knowledge/chunking';
 import { assert, assertEqual } from '../assert';
 
 function joined(chunks: Chunk[]): string {
@@ -101,5 +108,80 @@ export const chunkingCase = {
     // Unicode and Devanagari survive.
     const hindi = chunkMarkdown('# नियम\n\nचेक-इन दोपहर 2 बजे से है।');
     assert(hindi[0].content.includes('चेक-इन'), 'devanagari preserved');
+
+    // ── v2: tables split between rows, header repeated ──────────────────
+    const rows = Array.from(
+      { length: 40 },
+      (_, index) => `| Room ${index} | ${200 + index * 5} sq ft | Rs ${3000 + index * 100} |`,
+    );
+    const table = chunkMarkdown(
+      `## Rooms\n\n| Room | Size | Price |\n|---|---|---|\n${rows.join('\n')}`,
+    );
+    assert(table.length > 1, 'long table splits');
+    for (const chunk of table) {
+      assert(
+        chunk.content.includes('| Room | Size | Price |'),
+        `table chunk ${chunk.index} has header`,
+      );
+      const body = chunk.content
+        .split('\n')
+        .filter((line) => /^\| Room \d/.test(line) || /^\| \d/.test(line));
+      for (const line of body) {
+        assert(/^\| Room \d+ \| \d+ sq ft \| Rs \d+ \|$/.test(line), `row whole: ${line}`);
+      }
+      assert(chunk.content.length <= 1_200, `table chunk ${chunk.index} within budget`);
+    }
+    for (const row of rows) {
+      assertEqual(
+        table.filter((chunk) => chunk.content.includes(row)).length,
+        1,
+        `row kept once: ${row}`,
+      );
+    }
+
+    // Text around a table stays in its own blocks.
+    const mixed = chunkMarkdown(
+      '# Spa\n\nTreatments:\n| Name | Price |\n|---|---|\n| Massage | Rs 2000 |',
+    );
+    assert(mixed[0].content.includes('Treatments:\n\n| Name'), 'text and table separated');
+
+    // ── v2: setext and bold-line headings ───────────────────────────────
+    const setext = chunkMarkdown('Standard Room\n=============\n\nA cosy room, 290 sq ft.');
+    assertEqual(setext[0].headingPath, 'Standard Room', 'setext heading');
+    assert(!setext[0].content.includes('==='), 'setext underline consumed');
+
+    const bold = chunkMarkdown(
+      '## Rooms\n\n**Standard Room**\nA cosy room, 290 sq ft.\n\n**Deluxe Room**\nLarger, 410 sq ft.',
+    );
+    const deluxe = bold.find((chunk) => chunk.content.includes('410 sq ft'));
+    assertEqual(deluxe?.headingPath, 'Rooms > Deluxe Room', 'bold siblings replace each other');
+    const standard = bold.find((chunk) => chunk.content.includes('290 sq ft'));
+    assert(!standard?.content.includes('410'), 'bold sections split');
+
+    // Bold inside a sentence, or a short plain label, is not a heading.
+    const inline = chunkMarkdown(
+      '# Pool\n\nThe pool is **heated** in winter.\n\nOpen daily\nfrom 7 am.',
+    );
+    assertEqual(inline.length, 1, 'inline bold and plain labels are content');
+    assertEqual(inline[0].headingPath, 'Pool', 'path unchanged by labels');
+
+    // ── v2: fenced code is never a heading ──────────────────────────────
+    const fenced = chunkMarkdown(
+      '# Wifi\n\n```\n# network: GuestNet\n```\n\nPassword at reception.',
+    );
+    assertEqual(fenced.length, 1, 'fence does not open a section');
+    assertEqual(fenced[0].headingPath, 'Wifi', 'fence keeps path');
+
+    // ── v2: long heading paths are capped ───────────────────────────────
+    const deep = chunkMarkdown(
+      `# Grand Palace Heritage Resort and Spa Udaipur\n## Accommodation and Room Categories Overview\n### Premium Lake View Suites with Private Balcony\n#### Presidential Suite\n\n${'Fine linen and butler service. '.repeat(60)}`,
+    );
+    for (const chunk of deep) {
+      assert((chunk.headingPath ?? '').length <= MAX_HEADING_PATH_CHARS, 'path capped');
+      assert(chunk.headingPath?.endsWith('Presidential Suite'), 'path keeps the last heading');
+      assert(chunk.content.length <= 1_200, 'deep chunk within budget');
+    }
+    assertEqual(formatHeadingPath(['A', 'B']), 'A > B', 'short path unchanged');
+    assertEqual(CHUNKER_VERSION, 2, 'chunker version bumped with v2 rules');
   },
 };

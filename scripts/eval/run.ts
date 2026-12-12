@@ -4,8 +4,18 @@ import { chunkingCase } from './cases/chunking';
 import { cryptoCase } from './cases/crypto';
 import { fusionCase } from './cases/fusion';
 import { kbRetrievalCase } from './cases/kb-retrieval';
+import { kbDocumentsCase } from './cases/kb-documents';
+import { kbAnswerCacheCase } from './cases/kb-answer-cache';
+import { kbNoticesCase } from './cases/kb-notices';
+import { kbIngestionQueueCase } from './cases/kb-ingestion-queue';
 import { kbSqlCase } from './cases/kb-sql';
 import { operationsCase } from './cases/operations';
+import { orchestratorRouterCase } from './cases/orchestrator-router';
+import { followUpCase } from './cases/follow-up';
+import { qaCasesCase } from './cases/qa-cases';
+import { orchestratorSafetyCase } from './cases/orchestrator-safety';
+import { orchestratorTurnCase } from './cases/orchestrator-turn';
+import { platformConfigCase } from './cases/platform-config';
 import { policyCase } from './cases/policy';
 import { promptCase } from './cases/prompt';
 import { replyFlowCase } from './cases/reply-flow';
@@ -17,8 +27,16 @@ import { whatsappFlowCase } from './cases/whatsapp-flow';
 import { whatsappInteractiveCase } from './cases/whatsapp-interactive';
 import { whatsappWebhookCase } from './cases/whatsapp-webhook';
 import { instagramFlowCase } from './cases/instagram-flow';
+import { instagramInteractiveCase } from './cases/instagram-interactive';
 import { instagramWebhookCase } from './cases/instagram-webhook';
 import { workspaceCase } from './cases/workspace';
+import { contentMatcherCase } from './cases/content-matcher';
+import { contentFlowCase } from './cases/content-flow';
+import { welcomeCase } from './cases/welcome';
+import { webhookRedeliveryCase } from './cases/webhook-redelivery';
+import { metaConnectCase } from './cases/meta-connect';
+import { djuboCase } from './cases/djubo';
+import { bookingButtonsCase } from './cases/booking-buttons';
 
 interface EvalCase {
   name: string;
@@ -33,10 +51,19 @@ const CASES: EvalCase[] = [
   chunkingCase,
   fusionCase,
   kbRetrievalCase,
+  kbDocumentsCase,
+  kbAnswerCacheCase,
+  kbNoticesCase,
+  kbIngestionQueueCase,
   operationsCase,
   promptCase,
   structuredCase,
   replyFlowCase,
+  orchestratorRouterCase,
+  orchestratorTurnCase,
+  orchestratorSafetyCase,
+  followUpCase,
+  qaCasesCase,
   bookingCase,
   staffInboxCase,
   whatsappWebhookCase,
@@ -45,7 +72,16 @@ const CASES: EvalCase[] = [
   whatsappCorrectnessCase,
   instagramWebhookCase,
   instagramFlowCase,
+  instagramInteractiveCase,
+  contentMatcherCase,
+  contentFlowCase,
+  welcomeCase,
+  webhookRedeliveryCase,
+  metaConnectCase,
+  djuboCase,
+  bookingButtonsCase,
   workspaceCase,
+  platformConfigCase,
 ];
 
 async function main(): Promise<void> {

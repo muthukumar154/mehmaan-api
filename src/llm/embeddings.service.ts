@@ -124,6 +124,16 @@ export class EmbeddingsService {
     return this.provider === 'fake' ? FAKE_EMBEDDING_MODEL : this.config.embeddingModel;
   }
 
+  /**
+   * Cosine below which a vector-only match is treated as unrelated. The value
+   * depends on the model's similarity scale, so it lives with the embedder:
+   * the deterministic dev embedder gets no floor.
+   */
+  get minSimilarity(): number {
+    if (this.provider === 'fake') return this.config.kbMinSimilarity ?? 0;
+    return this.config.kbMinSimilarity ?? 0.25;
+  }
+
   async embedDocuments(texts: string[]): Promise<number[][]> {
     const clean = texts.map((text) => text.trim());
     if (clean.length === 0) return [];

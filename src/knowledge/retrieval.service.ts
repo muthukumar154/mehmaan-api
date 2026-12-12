@@ -89,10 +89,12 @@ export class RetrievalService {
     const embeddingMs = Math.round(performance.now() - embedStarted);
 
     const searchStarted = performance.now();
+    const model = this.embeddings.model;
+    const mismatch = this.repo.countModelMismatch(hotelId, model).catch(() => 0);
     const jobs: Array<Promise<CandidateList>> = [
       this.runList('vector', () =>
         queryVector
-          ? this.repo.searchVector(hotelId, queryVector, candidates)
+          ? this.repo.searchVector(hotelId, queryVector, candidates, model)
           : Promise.resolve([]),
       ),
       this.runList('fulltext', () => this.repo.searchFullText(hotelId, trimmed, candidates)),
@@ -110,9 +112,16 @@ export class RetrievalService {
       throw new ServiceUnavailableException('Knowledge base search is unavailable.');
     }
 
-    const fused = reciprocalRankFusion(
-      lists.map((list) => list.items),
-      60,
+    // Some sources were embedded with another model, so vector search cannot
+    // see them; lexical search still can. `pnpm kb:reindex` repairs this.
+    if ((await mismatch) > 0) degraded.push('embedding_model_mismatch');
+
+    const fused = applyRelevanceFloor(
+      reciprocalRankFusion(
+        lists.map((list) => list.items),
+        60,
+      ),
+      this.embeddings.minSimilarity,
     );
 
     // Restore the strongest lexical signal on top of rank fusion: the chunk
@@ -235,6 +244,29 @@ export class RetrievalService {
   }
 }
 
+/**
+ * Drops chunks whose only evidence is a weak vector match.
+ *
+ * Vector search always returns its LIMIT, however unrelated, so without a
+ * floor an off-topic question still hands the reply agent six excerpts to
+ * build an answer from. A chunk the full-text or trigram list also found is
+ * always kept: that keyword match is real evidence even when the embedding
+ * disagrees. Expects lists in the order vector, full-text, trigram, with the
+ * vector list's `score` holding cosine similarity. Pure, for the eval.
+ */
+export function applyRelevanceFloor<T extends { score: number }>(
+  fused: Array<Fused<T>>,
+  floor: number,
+): Array<Fused<T>> {
+  if (floor <= 0) return fused;
+  return fused.filter((entry) => {
+    const [vectorRank, ...lexicalRanks] = entry.ranks;
+    if (lexicalRanks.some((rank) => rank !== null)) return true;
+    if (vectorRank === null) return true;
+    return entry.item.score >= floor;
+  });
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
@@ -263,7 +295,9 @@ export function buildContext(
     lines.push('');
   }
 
-  lines.push('KNOWLEDGE BASE EXCERPTS:');
+  // Said explicitly so the model reads silence as "not on file", not as an
+  // invitation to answer from general knowledge.
+  lines.push(chunks.length ? 'KNOWLEDGE BASE EXCERPTS:' : 'KNOWLEDGE BASE EXCERPTS: none matched');
   let position = 0;
 
   for (const chunk of chunks) {

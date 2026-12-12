@@ -8,7 +8,7 @@
 
 import { normalizePhone } from '../common/text.util';
 
-export type InboundKind = 'text' | 'media' | 'flow' | 'unsupported';
+export type InboundKind = 'text' | 'media' | 'unsupported';
 
 export interface InboundMessage {
   phoneNumberId: string;
@@ -17,7 +17,7 @@ export interface InboundMessage {
   waMessageId: string;
   receivedAt: Date;
   kind: InboundKind;
-  /** Text to answer. Null for media and Flow responses, which are summarised later. */
+  /** Text to answer. Null for media. */
   text: string | null;
   mediaType: string | null;
   mediaId: string | null;
@@ -28,10 +28,6 @@ export interface InboundMessage {
   choiceId: string | null;
   /** The message the guest replied to (`context.id`), used to resolve a tap. */
   replyToProviderMessageId: string | null;
-  /** Parsed `nfm_reply.response_json` when the guest completed a Flow. */
-  flowResponse: Record<string, unknown> | null;
-  /** Raw Flow response string, kept when it could not be parsed. */
-  flowResponseRaw: string | null;
 }
 
 export interface InboundStatus {
@@ -123,8 +119,6 @@ function parseMessage(
     rawType: type,
     choiceId: null as string | null,
     replyToProviderMessageId: asString(asRecord(message.context)?.id),
-    flowResponse: null as Record<string, unknown> | null,
-    flowResponseRaw: null as string | null,
   };
 
   if (type === 'text') {
@@ -151,20 +145,6 @@ function parseMessage(
 
   if (type === 'interactive') {
     const interactive = asRecord(message.interactive);
-
-    // A completed Flow carries its answers as a JSON string.
-    const flowReply = asRecord(interactive?.nfm_reply);
-    if (flowReply) {
-      const raw = flowReply.response_json;
-      return {
-        ...base,
-        kind: 'flow',
-        text: null,
-        mediaType: null,
-        mediaId: null,
-        ...readFlowResponse(raw),
-      };
-    }
 
     const buttonReply = asRecord(interactive?.button_reply);
     const listReply = asRecord(interactive?.list_reply);
@@ -227,27 +207,6 @@ function parseStatus(
 }
 
 // ── tolerant navigation helpers ───────────────────────────────────────
-
-/** A Flow reply is a JSON string; a few BSPs already send the object. */
-function readFlowResponse(value: unknown): {
-  flowResponse: Record<string, unknown> | null;
-  flowResponseRaw: string | null;
-} {
-  if (typeof value === 'string') {
-    const raw = value.trim();
-    if (!raw) return { flowResponse: null, flowResponseRaw: null };
-    try {
-      return { flowResponse: asRecord(JSON.parse(raw)), flowResponseRaw: raw };
-    } catch {
-      return { flowResponse: null, flowResponseRaw: raw };
-    }
-  }
-
-  const record = asRecord(value);
-  return record
-    ? { flowResponse: record, flowResponseRaw: JSON.stringify(record) }
-    : { flowResponse: null, flowResponseRaw: null };
-}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)

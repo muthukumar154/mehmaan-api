@@ -1,0 +1,335 @@
+{
+  "_note": "Real Djubo Direct availability response (2026-12), trimmed: hotel contact details, account ids and cancellation rules removed. Stay 2026-12-20 to 2026-12-25 (5 nights), 3 adults.",
+  "availability_request": {
+    "start_date": "2026-12-20",
+    "end_date": "2026-12-25",
+    "party": [
+      {
+        "adults": 3,
+        "childrens": 5
+      }
+    ],
+    "hotels": [
+      {
+        "ta_hotel_id": 258705,
+        "partner_hotel_code": "259"
+      }
+    ]
+  },
+  "api_version": "8",
+  "language": "en_US",
+  "hotels": {
+    "259": {
+      "response_type": "available",
+      "available": {
+        "room_types": {
+          "20915": {
+            "persistent_room_type_code": 20915,
+            "name": "Dlx",
+            "description": "Dlx",
+            "photos": [
+              {
+                "url": "https://djubo-static.s3.amazonaws.com/media/property/5947/category_images/dlx.PNG"
+              }
+            ],
+            "max_occupancy": {
+              "number_of_adults": 3,
+              "number_of_children": 2
+            },
+            "room_smoking_policy": "non_smoking"
+          },
+          "20916": {
+            "persistent_room_type_code": 20916,
+            "name": "Dlx with Balcony",
+            "description": "Dlx with Balcony",
+            "photos": [
+              {
+                "url": "https://djubo-static.s3.amazonaws.com/media/property/5947/category_images/balcony.PNG"
+              }
+            ],
+            "max_occupancy": {
+              "number_of_adults": 3,
+              "number_of_children": 2
+            },
+            "room_smoking_policy": "non_smoking"
+          },
+          "20917": {
+            "persistent_room_type_code": 20917,
+            "name": "Dlx with pantry",
+            "description": "Dlx with pantry",
+            "photos": [
+              {
+                "url": "https://djubo-static.s3.amazonaws.com/media/property/5947/category_images/pantry.PNG"
+              }
+            ],
+            "max_occupancy": {
+              "number_of_adults": 3,
+              "number_of_children": 2
+            },
+            "room_smoking_policy": "non_smoking"
+          }
+        },
+        "hotel_details": {
+          "name": "Annsun Hotels",
+          "city": "Chennai",
+          "country": "IN",
+          "checkin_time": "12:00",
+          "checkout_time": "10:00",
+          "photos": []
+        },
+        "rate_plans": {
+          "1": {
+            "name": "Best available rate with EP meal plan",
+            "description": "Best available rate with EP meal plan",
+            "photos": [],
+            "cancellation_policy": {
+              "cancellation_summary": {
+                "refundable": "partial"
+              }
+            }
+          },
+          "2": {
+            "name": "Best available rate with CP meal plan",
+            "description": "Best available rate with CP meal plan",
+            "photos": [],
+            "cancellation_policy": {
+              "cancellation_summary": {
+                "refundable": "partial"
+              }
+            }
+          },
+          "3": {
+            "name": "Best available rate with MAP meal plan",
+            "description": "Best available rate with MAP meal plan",
+            "photos": [],
+            "cancellation_policy": {
+              "cancellation_summary": {
+                "refundable": "partial"
+              }
+            }
+          }
+        },
+        "room_rates": {
+          "1": {
+            "room_type_key": "20915",
+            "rate_plan_key": "3",
+            "url": "https://www.secure-booking-engine.com/accounts/ACCOUNT/properties/PROPERTY/reservation-client-website/?checkIn=2026-12-20&checkOut=2026-12-25&noOfRooms=1&mpId=3&categoryId=20915&room1Adults=3",
+            "rooms_remaining": 1,
+            "payment_policy": "Valid ID with proof of payment required at check in",
+            "line_items": [
+              {
+                "type": "rate",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 26479.05,
+                    "currency": "INR"
+                  }
+                }
+              },
+              {
+                "type": "tax",
+                "sub_type": "tax_vat",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 1323.95,
+                    "currency": "INR"
+                  }
+                }
+              }
+            ],
+            "partner_data": "ref-1"
+          },
+          "2": {
+            "room_type_key": "20915",
+            "rate_plan_key": "1",
+            "url": "https://www.secure-booking-engine.com/accounts/ACCOUNT/properties/PROPERTY/reservation-client-website/?checkIn=2026-12-20&checkOut=2026-12-25&noOfRooms=1&mpId=1&categoryId=20915&room1Adults=3",
+            "rooms_remaining": 1,
+            "payment_policy": "Valid ID with proof of payment required at check in",
+            "line_items": [
+              {
+                "type": "rate",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 17333.3,
+                    "currency": "INR"
+                  }
+                }
+              },
+              {
+                "type": "tax",
+                "sub_type": "tax_vat",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 866.66,
+                    "currency": "INR"
+                  }
+                }
+              }
+            ],
+            "partner_data": "ref-2"
+          },
+          "3": {
+            "room_type_key": "20915",
+            "rate_plan_key": "2",
+            "url": "https://www.secure-booking-engine.com/accounts/ACCOUNT/properties/PROPERTY/reservation-client-website/?checkIn=2026-12-20&checkOut=2026-12-25&noOfRooms=1&mpId=2&categoryId=20915&room1Adults=3",
+            "rooms_remaining": 1,
+            "payment_policy": "Valid ID with proof of payment required at check in",
+            "line_items": [
+              {
+                "type": "rate",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 19214.3,
+                    "currency": "INR"
+                  }
+                }
+              },
+              {
+                "type": "tax",
+                "sub_type": "tax_vat",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 960.72,
+                    "currency": "INR"
+                  }
+                }
+              }
+            ],
+            "partner_data": "ref-3"
+          },
+          "4": {
+            "room_type_key": "20916",
+            "rate_plan_key": "1",
+            "url": "https://www.secure-booking-engine.com/accounts/ACCOUNT/properties/PROPERTY/reservation-client-website/?checkIn=2026-12-20&checkOut=2026-12-25&noOfRooms=1&mpId=1&categoryId=20916&room1Adults=3",
+            "rooms_remaining": 1,
+            "payment_policy": "Valid ID with proof of payment required at check in",
+            "line_items": [
+              {
+                "type": "rate",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 20642.85,
+                    "currency": "INR"
+                  }
+                }
+              },
+              {
+                "type": "tax",
+                "sub_type": "tax_vat",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 1032.14,
+                    "currency": "INR"
+                  }
+                }
+              }
+            ],
+            "partner_data": "ref-4"
+          },
+          "5": {
+            "room_type_key": "20916",
+            "rate_plan_key": "2",
+            "url": "https://www.secure-booking-engine.com/accounts/ACCOUNT/properties/PROPERTY/reservation-client-website/?checkIn=2026-12-20&checkOut=2026-12-25&noOfRooms=1&mpId=2&categoryId=20916&room1Adults=3",
+            "rooms_remaining": 1,
+            "payment_policy": "Valid ID with proof of payment required at check in",
+            "line_items": [
+              {
+                "type": "rate",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 20642.85,
+                    "currency": "INR"
+                  }
+                }
+              },
+              {
+                "type": "tax",
+                "sub_type": "tax_vat",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 1032.14,
+                    "currency": "INR"
+                  }
+                }
+              }
+            ],
+            "partner_data": "ref-5"
+          },
+          "6": {
+            "room_type_key": "20917",
+            "rate_plan_key": "1",
+            "url": "https://www.secure-booking-engine.com/accounts/ACCOUNT/properties/PROPERTY/reservation-client-website/?checkIn=2026-12-20&checkOut=2026-12-25&noOfRooms=1&mpId=1&categoryId=20917&room1Adults=3",
+            "rooms_remaining": 1,
+            "payment_policy": "Valid ID with proof of payment required at check in",
+            "line_items": [
+              {
+                "type": "rate",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 20642.85,
+                    "currency": "INR"
+                  }
+                }
+              },
+              {
+                "type": "tax",
+                "sub_type": "tax_vat",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 1032.14,
+                    "currency": "INR"
+                  }
+                }
+              }
+            ],
+            "partner_data": "ref-6"
+          },
+          "7": {
+            "room_type_key": "20917",
+            "rate_plan_key": "2",
+            "url": "https://www.secure-booking-engine.com/accounts/ACCOUNT/properties/PROPERTY/reservation-client-website/?checkIn=2026-12-20&checkOut=2026-12-25&noOfRooms=1&mpId=2&categoryId=20917&room1Adults=3",
+            "rooms_remaining": 1,
+            "payment_policy": "Valid ID with proof of payment required at check in",
+            "line_items": [
+              {
+                "type": "rate",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 20642.85,
+                    "currency": "INR"
+                  }
+                }
+              },
+              {
+                "type": "tax",
+                "sub_type": "tax_vat",
+                "paid_at_checkout": true,
+                "price": {
+                  "currency_of_charge_price": {
+                    "amount": 1032.14,
+                    "currency": "INR"
+                  }
+                }
+              }
+            ],
+            "partner_data": "ref-7"
+          }
+        }
+      }
+    }
+  },
+  "num_hotels": 1
+}
