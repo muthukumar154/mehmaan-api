@@ -5,7 +5,9 @@ import { MessageRepository } from '../prisma/mongo/repositories/message.reposito
 import { BookingService } from './booking.service';
 import { QuoteService, type StayQuote } from './quote.service';
 import { mealPlanLabel, optionLabel } from './meal-plan';
-import { pickedRoom } from './room-cards';
+import { money, pickedRoom } from './room-cards';
+import { ReservationService } from './direct/reservation.service';
+import { requestReceivedText, roomLine } from '../reservations/reservation-messages';
 
 /**
  * The booking buttons, answered without a model:
@@ -40,10 +42,15 @@ export interface BookingSummary {
   children: number | null;
   rooms: number | null;
   nightlyRate: number;
+  /** Per room per night including tax, when the provider gives it. */
+  nightlyRateInclTax?: number | null;
   total: number | null;
   currency: string;
   rateShown: boolean;
   bookingUrl: string | null;
+  /** Mehmaan booking engine ids, so Confirm can request exactly this room and plan. */
+  roomTypeId?: string | null;
+  ratePlanId?: string | null;
 }
 
 export type BookingStep =
@@ -63,6 +70,7 @@ export class BookingStepService {
     private readonly quotes: QuoteService,
     private readonly bookings: BookingService,
     @Optional() private readonly messages?: MessageRepository,
+    @Optional() private readonly reservations?: ReservationService,
   ) {}
 
   /** Never throws: a problem here sends the turn to the agents instead. */
@@ -113,8 +121,11 @@ export class BookingStepService {
       };
     }
     if (lower === BOOKING_TAPS.confirm.toLowerCase()) {
-      const summary = await this.lastSummary(conversation);
-      if (!summary) return null;
+      const shown = await this.lastSummaryMessage(conversation);
+      if (!shown) return null;
+      const summary = shown.summary;
+      const requested = await this.requestBooking(hotel, conversation, summary, shown.messageId);
+      if (requested) return requested;
       await this.bookings.guestConfirmed(hotel, conversation, {
         roomName: summary.roomName,
         ratePlanName: summary.ratePlanName,
@@ -146,7 +157,8 @@ export class BookingStepService {
   ): Promise<BookingStep | null> {
     const stay = conversation.context?.stay;
     if (!stay?.checkIn || !stay.checkOut || !stay.adults) return null;
-    const quote = await this.quotes.quote(hotel, stay, roomName);
+    const inquiry = await this.inquiryOf(conversation);
+    const quote = await this.quotes.quote(hotel, stay, roomName, inquiry?.childAges ?? null);
     if (!quote?.roomChosen || !quote.quote.roomName) return null;
 
     const live = quote.quote;
@@ -161,10 +173,14 @@ export class BookingStepService {
       children: stay.children ?? null,
       rooms: stay.rooms ?? null,
       nightlyRate: live.nightlyRate,
+      nightlyRateInclTax: live.nightlyRateInclTax ?? null,
       total: live.totalPrice ?? null,
       currency: live.currency,
       rateShown: quote.showRate,
       bookingUrl: live.bookingUrl?.startsWith('https://') ? live.bookingUrl : null,
+      ...(live.provider === 'direct'
+        ? { roomTypeId: live.providerRoomId ?? null, ratePlanId: live.ratePlanId ?? null }
+        : {}),
     };
     return {
       kind: 'summary',
@@ -181,16 +197,125 @@ export class BookingStepService {
     };
   }
 
+  /** The guest's open enquiry (child ages, contact), or null; never throws. */
+  private async inquiryOf(conversation: Conversation) {
+    try {
+      return await this.bookings.currentInquiry(conversation);
+    } catch {
+      return null;
+    }
+  }
+
   /** The latest summary shown in this conversation, if recent. */
   private async lastSummary(conversation: Conversation): Promise<BookingSummary | null> {
+    return (await this.lastSummaryMessage(conversation))?.summary ?? null;
+  }
+
+  private async lastSummaryMessage(
+    conversation: Conversation,
+  ): Promise<{ summary: BookingSummary; messageId: string } | null> {
     const recent = (await this.messages?.recentOutbound(conversation.id)) ?? [];
     for (const message of recent) {
       const summary = readSummary(message.payload);
       if (summary) {
-        return Date.now() - message.createdAt.getTime() < SUMMARY_MAX_AGE_MS ? summary : null;
+        return Date.now() - message.createdAt.getTime() < SUMMARY_MAX_AGE_MS
+          ? { summary, messageId: message.id }
+          : null;
       }
     }
     return null;
+  }
+
+  /**
+   * Confirm on a Mehmaan booking engine room: a booking request that holds the
+   * room while the hotel decides. Null when this is not such a room or the
+   * engine cannot take requests now, so the older "the team will confirm"
+   * path answers instead.
+   */
+  private async requestBooking(
+    hotel: Hotel,
+    conversation: Conversation,
+    summary: BookingSummary,
+    summaryMessageId: string,
+  ): Promise<BookingStep | null> {
+    if (
+      hotel.provider.type !== 'direct' ||
+      !this.reservations ||
+      !summary.roomTypeId ||
+      !summary.ratePlanId ||
+      !summary.adults
+    ) {
+      return null;
+    }
+    const inquiry = await this.inquiryOf(conversation);
+    let result;
+    try {
+      result = await this.reservations.request(hotel, {
+        roomTypeId: summary.roomTypeId,
+        ratePlanId: summary.ratePlanId,
+        checkIn: summary.checkIn,
+        checkOut: summary.checkOut,
+        adults: summary.adults,
+        children: summary.children ?? 0,
+        childAges: inquiry?.childAges ?? null,
+        rooms: summary.rooms ?? 1,
+        guest: {
+          name: inquiry?.guest?.name?.trim() || conversation.contact?.name?.trim() || 'Guest',
+          phone:
+            inquiry?.guest?.phone?.trim() ||
+            conversation.contact?.phone?.trim() ||
+            conversation.channelUserId,
+          email: inquiry?.guest?.email?.trim() || null,
+        },
+        specialRequests: inquiry?.specialRequests ?? null,
+        source: 'chat',
+        conversationId: conversation.id,
+        inquiryId: inquiry?.id ?? null,
+        leadId: conversation.leadId ?? null,
+        // One request per summary shown: a second tap on Confirm is the same request.
+        idempotencyKey: `chat:${summaryMessageId}`,
+      });
+    } catch (error) {
+      this.logger.warn(`Booking request failed for ${hotel.slug}: ${(error as Error).message}`);
+      return null;
+    }
+
+    if (!result.ok) {
+      if (result.reason !== 'unavailable' && result.reason !== 'closed') return null;
+      return {
+        kind: 'edit',
+        decision: decision(
+          `Sorry, the ${summary.roomName} was just booked for your dates. ` +
+            'Tap Change room to see what is still free, or Change dates to try other dates.',
+          {
+            options: [BOOKING_TAPS.changeRoom, BOOKING_TAPS.changeDates].map((title) => ({
+              title,
+              value: title,
+              description: null,
+            })),
+            askedQuestion: 'Pick another room or other dates?',
+          },
+        ),
+      };
+    }
+
+    const reservation = result.reservation;
+    if (result.created) {
+      await this.bookings
+        .guestConfirmed(hotel, conversation, {
+          roomName: roomLine(reservation),
+          ratePlanName: summary.ratePlanName,
+          total: reservation.total / 100,
+          currency: reservation.currency,
+          linkSent: false,
+        })
+        .catch(() => undefined);
+    }
+    return {
+      kind: 'confirm',
+      summary,
+      decision: decision(requestReceivedText(reservation, hotel.name, hotel.timezone)),
+    };
   }
 }
 
@@ -215,8 +340,12 @@ export function summaryText(summary: BookingSummary): string {
     ...(guests ? [`Guests: ${guests}`] : []),
   ];
   if (summary.rateShown) {
-    lines.push(`Price: ${summary.currency} ${money(summary.nightlyRate)} per night`);
-    if (summary.total) lines.push(`Total: ${summary.currency} ${money(summary.total)} incl. taxes`);
+    lines.push(
+      summary.nightlyRateInclTax != null
+        ? `Price: ${money(summary.nightlyRateInclTax, summary.currency)} per night incl. taxes`
+        : `Price: ${money(summary.nightlyRate, summary.currency)} per night`,
+    );
+    if (summary.total) lines.push(`Total: ${money(summary.total, summary.currency)} incl. taxes`);
   } else {
     lines.push('Price: shown on the booking page');
   }
@@ -255,6 +384,10 @@ export function readSummary(payload: unknown): BookingSummary | null {
       typeof summary.bookingUrl === 'string' && summary.bookingUrl.startsWith('https://')
         ? summary.bookingUrl
         : null,
+    nightlyRateInclTax:
+      typeof summary.nightlyRateInclTax === 'number' ? summary.nightlyRateInclTax : null,
+    roomTypeId: typeof summary.roomTypeId === 'string' ? summary.roomTypeId : null,
+    ratePlanId: typeof summary.ratePlanId === 'string' ? summary.ratePlanId : null,
   };
 }
 
@@ -289,8 +422,4 @@ function formatDate(iso: string): string {
         year: 'numeric',
         timeZone: 'UTC',
       });
-}
-
-function money(value: number): string {
-  return value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 }

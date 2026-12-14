@@ -168,6 +168,7 @@ export class OrchestratorService {
         input.hotel,
         input.stay ?? null,
         inquiry?.room?.name ?? input.conversation.context?.selectedRoom ?? null,
+        inquiry?.childAges ?? null,
       );
       if (input.hotel.provider.type !== 'none') {
         steps.push({

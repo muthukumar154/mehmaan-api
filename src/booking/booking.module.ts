@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { SecretsModule } from '../hotels/secrets.module';
+import { DirectBookingModule } from './direct/direct-booking.module';
 import { MailModule } from '../mail/mail.module';
 import { BookingStepService } from './booking-step';
 import { ProviderPhotoController } from './provider-photo.controller';
@@ -17,7 +18,7 @@ import { QuoteService } from './quote.service';
  * (see QuoteService); without one every hotel stays enquiry-only.
  */
 @Module({
-  imports: [MailModule, SecretsModule],
+  imports: [MailModule, SecretsModule, DirectBookingModule],
   controllers: [DjuboTestController, ProviderPhotoController],
   providers: [
     BookingService,

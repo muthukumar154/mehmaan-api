@@ -196,6 +196,49 @@ export class CalendarRepository {
   }
 
   /**
+   * Moves `rooms` rooms of one night between the counters, atomically and
+   * only if the counts allow it (one document, one conditional update):
+   *   hold           available → held      (a new booking request)
+   *   book           held → booked         (staff accepted)
+   *   release_held   held → available      (rejected, expired, cancelled)
+   *   release_booked booked → available    (a confirmed booking cancelled)
+   * False when the night no longer has the rooms (sold out, or already moved).
+   */
+  async moveRooms(
+    rowId: string,
+    move: 'hold' | 'book' | 'release_held' | 'release_booked',
+    rooms: number,
+  ): Promise<boolean> {
+    const n = rooms;
+    const plan: Record<
+      typeof move,
+      { where: Prisma.InventoryDayWhereInput; data: Prisma.InventoryDayUpdateManyMutationInput }
+    > = {
+      hold: {
+        where: { available: { gte: n } },
+        data: { held: { increment: n }, available: { decrement: n } },
+      },
+      book: {
+        where: { held: { gte: n } },
+        data: { held: { decrement: n }, booked: { increment: n } },
+      },
+      release_held: {
+        where: { held: { gte: n } },
+        data: { held: { decrement: n }, available: { increment: n } },
+      },
+      release_booked: {
+        where: { booked: { gte: n } },
+        data: { booked: { decrement: n }, available: { increment: n } },
+      },
+    };
+    const result = await this.client.inventoryDay.updateMany({
+      where: { id: rowId, ...plan[move].where },
+      data: plan[move].data,
+    });
+    return result.count === 1;
+  }
+
+  /**
    * Sets a row's total and blocked counts, recomputing `available`. Only
    * succeeds if held/booked/blocked are still what the caller read, so a
    * hold taken in between is never overwritten. Returns false on a race.

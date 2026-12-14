@@ -34,12 +34,10 @@ export function roomChoices(
 
   const cards = rooms.map((room, index) => {
     const name = room.roomName!.trim();
-    const price = quote.showRate
-      ? `${room.currency} ${formatRate(room.nightlyRate)} / night`
-      : null;
     // Djubo often sends the room name as its description; don't repeat it.
     const text = room.description?.trim() || null;
     const description = text && text.toLowerCase() !== name.toLowerCase() ? text : null;
+    const details = cardDetails(room, quote.showRate, nights);
     // One card per room and meal plan: "Dlx · With breakfast".
     const label = optionLabel(room);
     const ids = room as { providerRoomId?: string | null; ratePlanId?: string | null };
@@ -47,7 +45,8 @@ export function roomChoices(
       id: `r${index + 1}`,
       itemId: [ids.providerRoomId ?? name, ids.ratePlanId].filter(Boolean).join(':'),
       title: label,
-      subtitle: [price, description].filter(Boolean).join(' · '),
+      // WhatsApp cards hold ~160 characters: the prices win over the description.
+      subtitle: (details.length ? details : [description]).filter(Boolean).join('\n'),
       imageUrl: room.photos?.[0] ?? null,
       value: `Book the ${label}`,
       room: {
@@ -90,8 +89,45 @@ export function pickedRoom(text: string): string | null {
   return match ? match[1].trim() : null;
 }
 
-function formatRate(value: number): string {
-  return value.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+/**
+ * The card's lines under the title: price per night and total (with tax when
+ * the provider gives it), then rooms left.
+ *
+ *   ₹2,625 / night incl. GST
+ *   Total ₹7,875 incl. GST · 3 nights
+ *   10 rooms left
+ */
+export function cardDetails(
+  room: StayQuote['options'][number],
+  showRate: boolean,
+  nights: number | null,
+): string[] {
+  const lines: string[] = [];
+  if (showRate) {
+    const withTax = room.nightlyRateInclTax;
+    lines.push(
+      withTax != null
+        ? `${money(withTax, room.currency)} / night incl. GST`
+        : `${money(room.nightlyRate, room.currency)} / night`,
+    );
+    if (room.totalPrice != null) {
+      const stay = nights ? ` · ${nights} night${nights === 1 ? '' : 's'}` : '';
+      lines.push(`Total ${money(room.totalPrice, room.currency)} incl. GST${stay}`);
+    }
+  }
+  const left = room.roomsRemaining;
+  if (left != null && left > 0) lines.push(`${left} room${left === 1 ? '' : 's'} left`);
+  return lines;
+}
+
+/** "₹7,875" or "₹21,577.50"; other currencies keep their code. */
+export function money(value: number, currency: string): string {
+  const whole = Number.isInteger(value);
+  const amount = value.toLocaleString('en-IN', {
+    minimumFractionDigits: whole ? 0 : 2,
+    maximumFractionDigits: 2,
+  });
+  return currency === 'INR' ? `₹${amount}` : `${currency} ${amount}`;
 }
 
 const PRICE = /(?:INR|₹|Rs\.?)\s?\d/gi;

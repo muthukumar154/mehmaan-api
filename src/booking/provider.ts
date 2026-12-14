@@ -39,6 +39,8 @@ export interface ProviderQuote {
   ratePlanName?: string | null;
   /** Whole stay including tax, when the provider gives it. */
   totalPrice?: number | null;
+  /** Per room per night including tax, when the provider gives it. */
+  nightlyRateInclTax?: number | null;
   /** The provider's own booking page for this exact rate and stay (https). */
   bookingUrl?: string | null;
   /** Rooms of this type still free for the stay, when the provider says. */

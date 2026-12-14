@@ -5,7 +5,12 @@ import { EventEmitter } from 'node:events';
  * What changed, never the data itself: clients refetch through the normal,
  * permission-checked endpoints, so an event can't leak anything.
  */
-export type RealtimeEventType = 'message.created' | 'message.updated' | 'conversation.updated';
+export type RealtimeEventType =
+  | 'message.created'
+  | 'message.updated'
+  | 'conversation.updated'
+  /** A booking request was made or decided; conversationId may be empty. */
+  | 'reservation.updated';
 
 export interface RealtimeEvent {
   type: RealtimeEventType;

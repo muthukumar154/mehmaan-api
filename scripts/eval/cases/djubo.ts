@@ -326,7 +326,7 @@ export const djuboCase = {
     assert(choices, 'three rooms → choices');
     assertEqual(choices.content.kind, 'rooms', 'rooms payload');
     assert(
-      choices.content.cards[0].subtitle.startsWith('INR 3,466.66 / night'),
+      choices.content.cards[0].subtitle.startsWith('₹3,466.66 / night'),
       'readable rate on the card',
     );
     assertEqual(choices.options[1].value, 'Book the Dlx with Balcony', 'tap value');
@@ -342,7 +342,7 @@ export const djuboCase = {
     );
     const hidden = roomChoices({ ...stayQuote, showRate: false }, 'x');
     assert(
-      !hidden?.content.cards[0].subtitle.includes('INR'),
+      !/INR|₹/.test(hidden?.content.cards[0].subtitle ?? ''),
       'no rate on cards when prices are hidden',
     );
     assertEqual(

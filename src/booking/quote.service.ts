@@ -5,6 +5,7 @@ import { createDjuboProvider, DJUBO_CLIENT, type DjuboClient } from './djubo.ada
 import { providerFor, stayRequest, type ProviderHandle, type ProviderQuote } from './provider';
 import type { StaySlots } from './stay';
 import { optionLabel } from './meal-plan';
+import { DirectQuoteService } from './direct/direct-quote';
 
 /**
  * Resolves a hotel's live booking provider and asks it for a quote.
@@ -12,8 +13,12 @@ import { optionLabel } from './meal-plan';
  * `providerFor` in provider.ts stays synchronous and enquiry-only. This service
  * is the only place a connected adapter can come from, and it needs all three:
  * a `djubo` provider type, decryptable credentials and a registered client.
- * Any one missing means enquiry-only.
+ * Any one missing means enquiry-only. A `direct` hotel quotes from its own
+ * Mehmaan booking engine setup (DirectQuoteService).
  */
+
+type QuotedHotel = Pick<Hotel, 'id' | 'provider'> &
+  Partial<Pick<Hotel, 'bookingPolicy' | 'timezone'>>;
 
 type Quote = ProviderQuote & { providerRoomId?: string | null; ratePlanId?: string | null };
 
@@ -35,6 +40,7 @@ export class QuoteService {
   constructor(
     @Optional() private readonly secrets?: HotelSecretService,
     @Optional() @Inject(DJUBO_CLIENT) private readonly djuboClient?: DjuboClient,
+    @Optional() private readonly direct?: DirectQuoteService,
   ) {}
 
   /** False until a real Djubo client is registered: credentials alone quote nothing. */
@@ -42,7 +48,10 @@ export class QuoteService {
     return Boolean(this.djuboClient);
   }
 
-  async providerFor(hotel: Pick<Hotel, 'id' | 'provider'>): Promise<ProviderHandle> {
+  async providerFor(hotel: QuotedHotel, childAges?: number[] | null): Promise<ProviderHandle> {
+    if (hotel.provider.type === 'direct' && this.direct) {
+      return this.direct.provider(hotel, childAges);
+    }
     if (hotel.provider.type !== 'djubo' || !this.secrets || !this.djuboClient) {
       return providerFor(hotel);
     }
@@ -56,16 +65,18 @@ export class QuoteService {
    * logged and the guest gets the enquiry path instead.
    */
   async quote(
-    hotel: Pick<Hotel, 'id' | 'provider'>,
+    hotel: QuotedHotel,
     stay: StaySlots | null | undefined,
     roomName: string | null,
+    /** Child ages from the booking form, for engines that price by age. */
+    childAges?: number[] | null,
   ): Promise<StayQuote | null> {
     if (!stay) return null;
     const request = stayRequest(stay, roomName);
     if (!request) return null;
 
     try {
-      const provider = await this.providerFor(hotel);
+      const provider = await this.providerFor(hotel, childAges);
       if (!provider.connected) return null;
       if (provider.requestOptions) {
         // One provider call gives both the rooms on offer and the chosen one.

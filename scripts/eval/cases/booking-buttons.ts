@@ -96,8 +96,8 @@ export const bookingButtonsCase = {
     );
     assert(text.includes('20 Dec 2026 → 25 Dec 2026 (5 nights)'), 'dates and nights');
     assert(text.includes('Guests: 3 adults'), 'guests');
-    assert(text.includes('Price: INR 3,466.66 per night'), 'nightly price');
-    assert(text.includes('Total: INR 18,199.96 incl. taxes'), 'total with tax');
+    assert(text.includes('Price: ₹3,466.66 per night'), 'nightly price');
+    assert(text.includes('Total: ₹18,199.96 incl. taxes'), 'total with tax');
     assertEqual(
       summaryStep.decision.options.map((option) => option.title).join(','),
       'Confirm,Edit',
