@@ -63,7 +63,10 @@ const DEFAULT_MODELS: Record<'openai' | 'gemini', string> = {
  */
 export function openAiModelOptions(model: string, temperature: number): Record<string, unknown> {
   const name = model.toLowerCase();
-  if (/^gpt-5/.test(name)) return { reasoning_effort: 'minimal' };
+  // gpt-5, gpt-5-mini, gpt-5-nano: 'minimal'. gpt-5.1 and later dropped
+  // 'minimal' for 'none' (no reasoning at all).
+  if (/^gpt-5(?:-|$)/.test(name)) return { reasoning_effort: 'minimal' };
+  if (/^gpt-5\.\d/.test(name)) return { reasoning_effort: 'none' };
   if (/^o\d/.test(name)) return { reasoning_effort: 'low' };
   return { temperature };
 }
