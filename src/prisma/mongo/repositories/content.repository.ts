@@ -139,7 +139,7 @@ export class ContentRepository {
     });
   }
 
-  /** Pending uploads older than `before`, or linked files no item uses any more. */
+  /** Pending uploads older than `before`, or linked files nothing uses any more. */
   async listUnusedFiles(before: Date, take = 200): Promise<StoredFile[]> {
     const pending = await this.client.storedFile.findMany({
       where: { status: 'pending', createdAt: { lt: before } },
@@ -163,6 +163,12 @@ export class ContentRepository {
     for (const hotel of hotels) {
       if (hotel.persona.welcomeMedia?.fileId) used.add(hotel.persona.welcomeMedia.fileId);
     }
+    // So are the direct booking engine's room-type photos.
+    const roomTypes = await this.client.roomType.findMany({
+      where: { hotelId: { in: [...new Set(linked.map((file) => file.hotelId))] } },
+      select: { photoFileIds: true },
+    });
+    for (const roomType of roomTypes) for (const id of roomType.photoFileIds) used.add(id);
     return [...pending, ...linked.filter((file) => !used.has(file.id))].slice(0, take);
   }
 

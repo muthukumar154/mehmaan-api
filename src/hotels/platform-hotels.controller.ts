@@ -86,7 +86,7 @@ const agentSchema = z
 
 const bookingSchema = z
   .object({
-    type: z.enum(['none', 'djubo']).optional(),
+    type: z.enum(['none', 'djubo', 'direct']).optional(),
     defaultRoomId: optionalText(120),
     showPrices: z.boolean().optional(),
   })

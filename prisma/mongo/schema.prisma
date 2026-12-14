@@ -15,13 +15,13 @@ datasource db {
 // ── Better Auth ───────────────────────────────────────────────────────
 
 model User {
-  id            String    @id @map("_id")
+  id            String   @id @map("_id")
   name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false)
+  email         String   @unique
+  emailVerified Boolean  @default(false)
   image         String?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
   // admin plugin
   role       String?   @default("user")
@@ -141,17 +141,17 @@ type HotelContact {
 }
 
 type HotelPersona {
-  agentName      String
-  tone           String
-  greeting       String?
-  signOff        String?
+  agentName       String
+  tone            String
+  greeting        String?
+  signOff         String?
   welcomeImageUrl String?
   /// Send the welcome (greeting + media) before the first reply to a new guest.
-  welcomeEnabled Boolean?
-  welcomeMedia   HotelWelcomeMedia?
-  defaultLocale  String
-  locales        String[]
-  useEmoji       Boolean
+  welcomeEnabled  Boolean?
+  welcomeMedia    HotelWelcomeMedia?
+  defaultLocale   String
+  locales         String[]
+  useEmoji        Boolean
 }
 
 /// One uploaded file (StoredFile) sent with the welcome message.
@@ -162,9 +162,33 @@ type HotelWelcomeMedia {
 }
 
 type HotelProvider {
-  type           String
-  defaultRoomId  String?
-  showPrices     Boolean
+  /// none | djubo | direct (our own booking engine)
+  type          String
+  defaultRoomId String?
+  showPrices    Boolean
+}
+
+/// Children younger than `freeUnderAge` stay free; up to and including
+/// `childMaxAge` they pay the child rate; older children count as adults.
+type HotelChildPolicy {
+  freeUnderAge Int @default(6)
+  childMaxAge  Int @default(12)
+}
+
+/// Settings for the direct booking engine (provider.type = 'direct').
+/// Optional on the hotel so existing documents need no backfill.
+type HotelBookingPolicy {
+  enabled            Boolean          @default(false)
+  /// How long a booking request holds rooms before it expires (2–72).
+  holdHours          Int              @default(24)
+  checkInTime        String           @default("14:00")
+  checkOutTime       String           @default("11:00")
+  child              HotelChildPolicy
+  gstin              String?
+  legalName          String?
+  maxRoomsPerBooking Int              @default(4)
+  maxNights          Int              @default(30)
+  bookingWindowDays  Int              @default(365)
 }
 
 /// Agent behaviour switches. Optional on the hotel so existing documents need
@@ -198,29 +222,30 @@ type HotelSpecialist {
 }
 
 type HotelChannel {
-  whatsappEnabled         Boolean
-  whatsappDisplayName     String?
-  whatsappPhoneNumberId   String?
-  instagramEnabled        Boolean @default(false)
+  whatsappEnabled       Boolean
+  whatsappDisplayName   String?
+  whatsappPhoneNumberId String?
+  instagramEnabled      Boolean @default(false)
   // Instagram professional account id (webhook entry.id / user_id from /me).
-  instagramAccountId      String?
-  instagramUsername       String?
+  instagramAccountId    String?
+  instagramUsername     String?
 }
 
 model Hotel {
-  id             String   @id @map("_id")
-  organizationId String   @unique
-  slug           String   @unique
+  id             String @id @map("_id")
+  organizationId String @unique
+  slug           String @unique
   name           String
-  timezone       String   @default("Asia/Kolkata")
-  status         String   @default("active")
+  timezone       String @default("Asia/Kolkata")
+  status         String @default("active")
 
-  address HotelAddress?
-  contact HotelContact?
-  persona HotelPersona
-  provider HotelProvider
-  channel  HotelChannel
-  agent    HotelAgent?
+  address       HotelAddress?
+  contact       HotelContact?
+  persona       HotelPersona
+  provider      HotelProvider
+  channel       HotelChannel
+  agent         HotelAgent?
+  bookingPolicy HotelBookingPolicy?
 
   kbVersion      Int       @default(0)
   lastIngestedAt DateTime?
@@ -233,18 +258,18 @@ model Hotel {
 }
 
 model HotelSecret {
-  id                       String   @id @map("_id")
-  hotelId                  String   @unique
-  whatsappToken            String?
-  whatsappBusinessAccountId String?
-  instagramToken           String?
-  instagramTokenExpiresAt  DateTime?
+  id                         String    @id @map("_id")
+  hotelId                    String    @unique
+  whatsappToken              String?
+  whatsappBusinessAccountId  String?
+  instagramToken             String?
+  instagramTokenExpiresAt    DateTime?
   /// Unified Login tokens can be configured to never expire (debug_token expires_at = 0).
   instagramTokenNeverExpires Boolean?
-  djuboApiKey              String?
-  djuboHotelId             String?
-  djuboTaHotelId           String?
-  updatedAt                DateTime @updatedAt
+  djuboApiKey                String?
+  djuboHotelId               String?
+  djuboTaHotelId             String?
+  updatedAt                  DateTime  @updatedAt
 
   @@map("hotel_secrets")
 }
@@ -303,8 +328,8 @@ model Conversation {
   handoff ConversationHandoff?
   context ConversationContext?
 
-  facts              Json?
-  botPaused          Boolean   @default(false)
+  facts               Json?
+  botPaused           Boolean   @default(false)
   serviceWindowEndsAt DateTime?
 
   // Sessions: staff resolve a chat (status "resolved"); the guest's next
@@ -322,7 +347,7 @@ model Conversation {
 
   // Last N turns kept inline for prompt assembly; older ones live in `messages`.
   messages     ConversationMessage[]
-  messageCount Int                  @default(0)
+  messageCount Int                   @default(0)
 
   // Denormalised so the inbox list does not need one query per conversation.
   lastMessageAt   DateTime?
@@ -340,23 +365,23 @@ model Conversation {
 }
 
 model Message {
-  id             String   @id @map("_id")
-  hotelId        String
-  conversationId String
+  id                 String   @id @map("_id")
+  hotelId            String
+  conversationId     String
   // Provider id of the message (WhatsApp wamid, Instagram mid). Stored under
   // the original field name, so no data migration was needed.
-  providerMessageId String? @map("waMessageId")
+  providerMessageId  String?  @map("waMessageId")
   // Every provider id when one stored message went out as several (Instagram
   // splits long replies); also the resume point for a retried split send.
   providerMessageIds String[]
-  clientMessageId String?
-  direction      String
-  role           String
-  type           String   @default("text")
-  text           String?
-  mediaId        String?
-  payload        Json?
-  createdAt      DateTime @default(now())
+  clientMessageId    String?
+  direction          String
+  role               String
+  type               String   @default("text")
+  text               String?
+  mediaId            String?
+  payload            Json?
+  createdAt          DateTime @default(now())
 
   @@index([conversationId, createdAt])
   @@index([conversationId, clientMessageId])
@@ -408,11 +433,11 @@ type InquiryProviderRef {
 }
 
 model Inquiry {
-  id             String   @id @map("_id")
+  id             String  @id @map("_id")
   hotelId        String
   leadId         String
   conversationId String?
-  status         String   @default("collecting")
+  status         String  @default("collecting")
 
   stay  ConversationStay
   room  InquiryRoom?
@@ -434,16 +459,16 @@ model Inquiry {
 }
 
 model InquiryEvent {
-  id        String   @id @map("_id")
-  hotelId   String
-  inquiryId String
-  type      String
+  id         String   @id @map("_id")
+  hotelId    String
+  inquiryId  String
+  type       String
   fromStatus String?
-  toStatus  String?
-  actorType String   @default("system")
-  actorId   String?
-  payload   Json?
-  createdAt DateTime @default(now())
+  toStatus   String?
+  actorType  String   @default("system")
+  actorId    String?
+  payload    Json?
+  createdAt  DateTime @default(now())
 
   @@index([inquiryId, createdAt])
   @@map("inquiry_events")
@@ -472,24 +497,24 @@ model EmailOutbox {
 }
 
 model KnowledgeGap {
-  id            String   @id @map("_id")
-  hotelId       String
-  question      String
-  normalized    String
-  hash          String
-  occurrences   Int      @default(1)
-  status        String   @default("open")
-  conversationId String?
+  id               String    @id @map("_id")
+  hotelId          String
+  question         String
+  normalized       String
+  hash             String
+  occurrences      Int       @default(1)
+  status           String    @default("open")
+  conversationId   String?
   resolvedSourceId String?
   /// The staff answer. Kept when the gap reopens, as a draft to edit.
-  answer        String?
-  answeredAt    DateTime?
-  answeredBy    String?
+  answer           String?
+  answeredAt       DateTime?
+  answeredBy       String?
   /// Set when a guest asked again after it was answered: the answer did not help.
-  reaskedAt     DateTime?
-  lastAskedAt   DateTime @default(now())
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  reaskedAt        DateTime?
+  lastAskedAt      DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   @@unique([hotelId, hash])
   @@index([hotelId, status, lastAskedAt])
@@ -642,4 +667,203 @@ model StoredFile {
 
   @@index([hotelId, status, createdAt])
   @@map("stored_files")
+}
+
+// ── Direct booking engine ─────────────────────────────────────────────
+// Used when hotel.provider.type = 'direct'. Money is integer paise (INR);
+// nights are "YYYY-MM-DD" strings in the hotel's timezone. A night is the
+// date the guest sleeps there, so checkOut itself is never a night.
+
+model RoomType {
+  id            String   @id @map("_id")
+  hotelId       String
+  slug          String
+  name          String
+  description   String?
+  /// StoredFile ids, in display order.
+  photoFileIds  String[]
+  /// Guests included in the base price; extra adults pay extraAdultPrice.
+  baseOccupancy Int      @default(2)
+  maxAdults     Int
+  maxChildren   Int      @default(0)
+  maxOccupancy  Int
+  /// Physical rooms of this type: the default nightly inventory.
+  totalUnits    Int
+  bedType       String?
+  sizeSqft      Int?
+  amenities     String[]
+  sortOrder     Int      @default(0)
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([hotelId, slug])
+  @@index([hotelId, active, sortOrder])
+  @@map("room_types")
+}
+
+type CancellationTier {
+  /// Applies when cancelling fewer than this many days before check-in.
+  daysBefore Int
+  /// percent (of the stay total) | nights (first N nights)
+  chargeType String
+  value      Int
+}
+
+type CancellationPolicy {
+  nonRefundable Boolean            @default(false)
+  tiers         CancellationTier[]
+}
+
+model RatePlan {
+  id              String             @id @map("_id")
+  hotelId         String
+  roomTypeId      String
+  name            String
+  /// EP (room only) | CP (breakfast) | MAP (breakfast + 1 meal) | AP (all meals)
+  mealPlan        String
+  basePrice       Int
+  weekendPrice    Int?
+  /// 0 = Sunday … 6 = Saturday, for the night's date.
+  weekendDays     Int[]
+  extraAdultPrice Int                @default(0)
+  childPrice      Int                @default(0)
+  cancellation    CancellationPolicy
+  sortOrder       Int                @default(0)
+  active          Boolean            @default(true)
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@index([hotelId, roomTypeId, active])
+  @@map("rate_plans")
+}
+
+/// A price override for one rate plan on one night.
+model RateDay {
+  id              String   @id @map("_id")
+  hotelId         String
+  ratePlanId      String
+  date            String
+  price           Int?
+  extraAdultPrice Int?
+  childPrice      Int?
+  /// Not bookable on this night.
+  closed          Boolean  @default(false)
+  updatedAt       DateTime @updatedAt
+
+  @@unique([ratePlanId, date])
+  @@index([hotelId, date])
+  @@map("rate_days")
+}
+
+/// Rooms of one type on one night. Invariant:
+/// held + booked + blocked + available = total.
+model InventoryDay {
+  id         String   @id @map("_id")
+  hotelId    String
+  roomTypeId String
+  date       String
+  total      Int
+  held       Int      @default(0)
+  booked     Int      @default(0)
+  blocked    Int      @default(0)
+  available  Int
+  updatedAt  DateTime @updatedAt
+
+  @@unique([roomTypeId, date])
+  @@index([hotelId, date])
+  @@map("inventory_days")
+}
+
+type ReservationNight {
+  date    String
+  /// Room price for the night before extras.
+  base    Int
+  /// Extra adults and children for the night.
+  extras  Int
+  /// GST rate in basis points (500 = 5%).
+  gstRate Int
+  tax     Int
+}
+
+type ReservationRoom {
+  roomTypeId   String
+  ratePlanId   String
+  roomTypeName String
+  ratePlanName String
+  mealPlan     String
+  adults       Int
+  children     Int
+  childAges    Int[]
+  nights       ReservationNight[]
+  subtotal     Int
+  tax          Int
+  total        Int
+}
+
+type ReservationGuest {
+  name  String
+  phone String
+  email String?
+}
+
+type ReservationPolicySnapshot {
+  cancellation CancellationPolicy
+  child        HotelChildPolicy
+  checkInTime  String
+  checkOutTime String
+  gstin        String?
+  legalName    String?
+}
+
+model Reservation {
+  id              String                    @id @map("_id")
+  hotelId         String
+  code            String
+  /// requested | confirmed | rejected | expired | cancelled_guest |
+  /// cancelled_hotel | no_show | completed
+  status          String
+  source          String // chat | public
+  checkIn         String
+  checkOut        String
+  guest           ReservationGuest
+  specialRequests String?
+  rooms           ReservationRoom[]
+  subtotal        Int
+  tax             Int
+  total           Int
+  currency        String                    @default("INR")
+  policySnapshot  ReservationPolicySnapshot
+  holdExpiresAt   DateTime
+  guestTokenHash  String                    @unique
+  idempotencyKey  String
+  inquiryId       String?
+  leadId          String?
+  conversationId  String?
+  decidedBy       String?
+  decisionNote    String?
+  decidedAt       DateTime?
+  createdAt       DateTime                  @default(now())
+  updatedAt       DateTime                  @updatedAt
+
+  @@unique([hotelId, code])
+  @@unique([hotelId, idempotencyKey])
+  @@index([hotelId, status, holdExpiresAt])
+  @@index([hotelId, checkIn])
+  @@map("reservations")
+}
+
+model ReservationEvent {
+  id            String   @id @map("_id")
+  hotelId       String
+  reservationId String
+  fromStatus    String?
+  toStatus      String
+  actorType     String   @default("system") // system | guest | staff
+  actorId       String?
+  note          String?
+  createdAt     DateTime @default(now())
+
+  @@index([reservationId, createdAt])
+  @@map("reservation_events")
 }

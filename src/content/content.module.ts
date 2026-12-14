@@ -20,6 +20,7 @@ import { LocalDiskStorage } from './storage/local-disk.storage';
     ContentFileCleanupService,
     { provide: FILE_STORAGE, useClass: LocalDiskStorage },
   ],
-  exports: [ContentService],
+  // The storage binding is shared so other modules' uploads land in the same place.
+  exports: [ContentService, FILE_STORAGE],
 })
 export class ContentModule {}

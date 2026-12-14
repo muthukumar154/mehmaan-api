@@ -43,7 +43,8 @@
     "eval": "ts-node -r tsconfig-paths/register -r ./scripts/eval/env.ts scripts/eval/run.ts",
     "eval:smoke": "ts-node -r tsconfig-paths/register -r ./scripts/eval/env.ts scripts/eval/run.ts smoke",
     "eval:all": "ts-node -r tsconfig-paths/register -r ./scripts/eval/env.ts scripts/eval/run.ts --all",
-    "eval:db:sync": "ts-node -r tsconfig-paths/register scripts/eval/db-sync.ts"
+    "eval:db:sync": "ts-node -r tsconfig-paths/register scripts/eval/db-sync.ts",
+    "test:unit": "node --require ts-node/register/transpile-only --test scripts/test/*.test.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

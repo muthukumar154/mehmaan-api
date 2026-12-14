@@ -75,6 +75,11 @@ async function bootstrap(): Promise<void> {
   app.use('/api/admin/hotels', raw({ type: [...UPLOAD_TYPES], limit: '21mb' }));
   // The owner's welcome photo, video or PDF (Settings).
   app.use(/^\/api\/hotels\/[^/]+\/welcome-media$/, raw({ type: [...UPLOAD_TYPES], limit: '21mb' }));
+  // Room-type photos for the direct booking engine (JPEG/PNG, 5 MB each).
+  app.use(
+    /^\/api\/hotels\/[^/]+\/booking-engine\/photos$/,
+    raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }),
+  );
 
   // Knowledge-base documents (PDF, DOCX, TXT, MD): the file is the body.
   app.use(

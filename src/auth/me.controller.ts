@@ -10,6 +10,8 @@ interface MeHotel {
   name: string;
   status: string;
   role: string | null;
+  /** The hotel takes bookings through our own engine (provider "direct"). */
+  bookingEngine: boolean;
 }
 
 /** Who am I, and which hotels may I act on? */
@@ -34,6 +36,7 @@ export class MeController {
         name: hotel.name,
         status: hotel.status,
         role: roleByHotel.get(hotel.id) ?? (actor.platformAdmin ? 'platform_admin' : null),
+        bookingEngine: hotel.provider.type === 'direct',
       })),
     };
   }

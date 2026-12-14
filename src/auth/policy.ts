@@ -20,6 +20,11 @@ export const PERMISSIONS = [
   'inquiry:read',
   'inquiry:manage',
   'member:manage',
+  // Direct booking engine: room types and prices, and booking requests.
+  'rooms:manage',
+  'rates:manage',
+  'reservation:read',
+  'reservation:decide',
   'platform:manage',
 ] as const;
 
@@ -56,6 +61,10 @@ const OWNER_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'inquiry:read',
   'inquiry:manage',
   'member:manage',
+  'rooms:manage',
+  'rates:manage',
+  'reservation:read',
+  'reservation:decide',
 ]);
 
 const STAFF_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
@@ -65,6 +74,9 @@ const STAFF_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'conversation:reply',
   'lead:read',
   'inquiry:read',
+  // Front-desk staff accept and reject booking requests.
+  'reservation:read',
+  'reservation:decide',
 ]);
 
 /** Permissions granted by a hotel-level role, ignoring platform admin. */
