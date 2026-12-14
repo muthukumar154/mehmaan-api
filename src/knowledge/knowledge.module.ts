@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
-import { FILE_STORAGE } from '../content/storage/file-storage';
-import { LocalDiskStorage } from '../content/storage/local-disk.storage';
+import { fileStorageProvider } from '../content/storage/storage.provider';
 import { LlmModule } from '../llm/llm.module';
 import { AnswerCacheService } from './answer-cache.service';
 import { IngestionService } from './ingestion.service';
@@ -19,8 +18,8 @@ import { RetrievalService } from './retrieval.service';
     RetrievalService,
     AnswerCacheService,
     // Same storage binding as ContentModule (which imports this module, so it
-    // cannot be imported back). Both resolve to the same UPLOAD_DIR.
-    { provide: FILE_STORAGE, useClass: LocalDiskStorage },
+    // cannot be imported back). Both use the same STORAGE_DRIVER choice.
+    fileStorageProvider,
   ],
   exports: [KnowledgeRepository, IngestionService, RetrievalService, AnswerCacheService],
 })

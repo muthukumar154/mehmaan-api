@@ -36,6 +36,22 @@ export class ConfigService {
     return clean(this.env.UPLOAD_DIR) ?? '.runtime/uploads';
   }
 
+  get storageDriver(): 'local' | 'supabase' {
+    return this.env.STORAGE_DRIVER;
+  }
+
+  /** Null unless both the project URL and the service-role key are set. */
+  get supabaseStorage(): { url: string; serviceRoleKey: string; bucket: string } | null {
+    const url = clean(this.env.SUPABASE_URL)?.replace(/\/+$/, '');
+    const serviceRoleKey = clean(this.env.SUPABASE_SERVICE_ROLE_KEY);
+    if (!url || !serviceRoleKey) return null;
+    return {
+      url,
+      serviceRoleKey,
+      bucket: clean(this.env.SUPABASE_STORAGE_BUCKET) ?? 'mehmaan-media',
+    };
+  }
+
   /** Public URL of an uploaded file, as guests and Meta fetch it. */
   mediaUrl(fileId: string, name: string): string {
     const base = this.appBaseUrl.replace(/\/+$/, '');

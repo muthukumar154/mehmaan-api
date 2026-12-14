@@ -11,6 +11,18 @@ export const envSchema = z.object({
   APP_BASE_URL: z.string().optional(),
   /** Where uploaded content files are kept (local disk storage). */
   UPLOAD_DIR: z.string().optional(),
+  // Where uploaded files live: "local" (UPLOAD_DIR, the default) or "supabase"
+  // (Supabase Storage, shared by every machine that uses the same project).
+  STORAGE_DRIVER: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() || 'local')
+    .pipe(z.enum(['local', 'supabase'])),
+  // Supabase Storage: project URL, service-role key (server only, never the
+  // browser) and a private bucket. Files reach guests and Meta via /media.
+  SUPABASE_URL: z.string().optional(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
+  SUPABASE_STORAGE_BUCKET: z.string().optional(),
   // Public URL of the dashboard. Enquiry emails link here; the API base is a
   // different origin in production, so they cannot share one setting.
   WEB_BASE_URL: z.string().optional(),

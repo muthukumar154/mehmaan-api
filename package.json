@@ -28,6 +28,7 @@
     "admin:demote": "ts-node -r tsconfig-paths/register scripts/admin/promote.ts demote",
     "admin:set-password": "ts-node -r tsconfig-paths/register scripts/admin/set-password.ts",
     "admin:set-email": "ts-node -r tsconfig-paths/register scripts/admin/set-email.ts",
+    "storage:setup": "ts-node -r tsconfig-paths/register scripts/admin/storage-bucket.ts",
     "wa:set-secret": "ts-node -r tsconfig-paths/register scripts/admin/whatsapp.ts set",
     "wa:check": "ts-node -r tsconfig-paths/register scripts/admin/whatsapp.ts check",
     "wa:webhook": "ts-node -r tsconfig-paths/register scripts/admin/whatsapp-webhook.ts",

@@ -6,20 +6,16 @@ import { ContentFileCleanupService } from './file-cleanup.service';
 import { MediaController } from './media.controller';
 import { WelcomeMediaController } from './welcome-media.controller';
 import { FILE_STORAGE } from './storage/file-storage';
-import { LocalDiskStorage } from './storage/local-disk.storage';
+import { fileStorageProvider } from './storage/storage.provider';
 
 /**
  * Structured content: the catalogue, its files and the public media route.
- * Storage is bound by token; swap LocalDiskStorage for S3/GCS in one place.
+ * Storage is bound by token; STORAGE_DRIVER picks local disk or Supabase.
  */
 @Module({
   imports: [KnowledgeModule],
   controllers: [ContentController, MediaController, WelcomeMediaController],
-  providers: [
-    ContentService,
-    ContentFileCleanupService,
-    { provide: FILE_STORAGE, useClass: LocalDiskStorage },
-  ],
+  providers: [ContentService, ContentFileCleanupService, fileStorageProvider],
   // The storage binding is shared so other modules' uploads land in the same place.
   exports: [ContentService, FILE_STORAGE],
 })
