@@ -190,6 +190,7 @@ export class ChannelInboundService {
     // said hello, the welcome is the whole answer.
     const firstContact = !conversation.messages?.length;
     const greeting = turn.kind === 'text' && Boolean(turn.text) && isGreeting(turn.text ?? '');
+    if (firstContact || greeting) void this.showTyping(adapter, hotel, turn);
     const welcomed = (firstContact || greeting) && (await this.sendWelcome(hotel, reply));
     if (welcomed && greeting) return;
 
@@ -318,11 +319,16 @@ export class ChannelInboundService {
     }
 
     const adapter = this.adapters.get(conversation.channel);
+    // The form has no channel message of its own: "typing…" is shown against
+    // the guest's last real message (usually the tap that opened the form).
+    const lastMessageId = await this.messages
+      .latestInboundProviderId(conversation.id, new Date(Date.now() - TYPING_LOOKBACK_MS))
+      .catch(() => null);
     const turn: AnswerTurn = {
       text,
       channel: conversation.channel as InboundTurn['channel'],
       userId: conversation.channelUserId,
-      providerMessageId: null,
+      providerMessageId: lastMessageId,
     };
     await this.answer(hotel, adapter, conversation.id, turn, inboundId, formSlots(form));
   }
@@ -559,8 +565,12 @@ export class ChannelInboundService {
     }
   }
 
-  private async showTyping(adapter: ChannelAdapter, hotel: Hotel, turn: AnswerTurn) {
-    // A form submission has no channel message to mark as read.
+  private async showTyping(
+    adapter: ChannelAdapter,
+    hotel: Hotel,
+    turn: Pick<AnswerTurn, 'userId' | 'providerMessageId'>,
+  ) {
+    // No channel message to mark as read (e.g. a form with no earlier message).
     if (!turn.providerMessageId) return;
     try {
       const target = await adapter.target(hotel, turn.userId);
@@ -608,6 +618,9 @@ export class ChannelInboundService {
 }
 
 /** What `answer()` needs from a turn; a form submission has no provider message. */
+/** How far back a booking form's typing indicator looks for the guest's message. */
+const TYPING_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
 type AnswerTurn = Pick<InboundTurn, 'text' | 'channel' | 'userId'> & {
   providerMessageId: string | null;
 };

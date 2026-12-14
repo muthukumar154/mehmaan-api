@@ -36,6 +36,24 @@ export class MessageRepository {
   }
 
   /**
+   * The channel id of the guest's latest real message (not a booking-form
+   * submission) since `since`, or null. A form reply has no channel message of
+   * its own, so its typing indicator points at this one.
+   */
+  async latestInboundProviderId(conversationId: string, since: Date): Promise<string | null> {
+    const recent = await this.client.message.findMany({
+      where: { conversationId, direction: 'inbound', createdAt: { gte: since } },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+      select: { providerMessageId: true },
+    });
+    return (
+      recent.find((m) => m.providerMessageId && !m.providerMessageId.startsWith('form:'))
+        ?.providerMessageId ?? null
+    );
+  }
+
+  /**
    * The reply produced for an inbound message, if any. Used to make a retried
    * inbound job idempotent: the message is already stored, but the answer may
    * or may not have been generated.
