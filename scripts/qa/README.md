@@ -26,7 +26,8 @@ All tagged cases are kept, plus `--sample` of the untagged ones.
 
 Phone numbers, emails, card-like numbers and the contact's name are replaced
 with `<PHONE>`, `<EMAIL>`, `<CARD>` and `<NAME>`. Files go to
-`scripts/qa/cases/` (git-ignored). Keep them on this machine.
+`scripts/qa/cases/` (git-ignored). Keep them on this machine; the one exception is
+`pnpm qa:replay --langfuse` (below), which uploads the redacted cases to Langfuse.
 
 ### Format (one JSON object per line)
 
@@ -60,6 +61,11 @@ pnpm qa:replay --file scripts/qa/cases/<file>.jsonl \
   add `--yes`.
 - `--judge` adds one grading call per reply: correct against the staff answer,
   grounded in the material, helpful from 1 to 5.
+
+- `--langfuse` uploads the redacted cases as a dataset (`qa/<hotel>/<file>`) and
+  each variant as one run with its scores, to compare side by side. Needs the
+  Langfuse keys. Langfuse tags these traces `sdk-experiment`, so they stay apart
+  from guest chats. The dataset stays there until you delete it.
 
 The report (`scripts/qa/reports/*.md` and `.json`) has one row per variant
 (answer rate, correct, grounded, helpful, calls, latency), a per-tag breakdown

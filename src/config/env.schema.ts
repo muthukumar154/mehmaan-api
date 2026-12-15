@@ -104,6 +104,22 @@ export const envSchema = z.object({
   LANGFUSE_PUBLIC_KEY: z.string().optional(),
   LANGFUSE_SECRET_KEY: z.string().optional(),
   LANGFUSE_BASE_URL: z.string().optional(),
+  // Tags every trace, since one Langfuse project holds all environments.
+  // Defaults to NODE_ENV. Langfuse allows lowercase letters, digits, - and _.
+  LANGFUSE_TRACING_ENVIRONMENT: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() || undefined)
+    .pipe(
+      z
+        .string()
+        .regex(/^(?!langfuse)[a-z0-9_-]{1,40}$/)
+        .optional(),
+    ),
+  // Share of guest turns traced, and share of eligible replies graded by the
+  // AI judge (one extra model call each; 0 turns it off).
+  LANGFUSE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(1),
+  LANGFUSE_JUDGE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
 });
 
 export type Env = z.infer<typeof envSchema>;

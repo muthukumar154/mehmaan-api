@@ -1,10 +1,11 @@
 import { z } from 'zod';
-import type { ChatMessage } from '../../src/llm/model.service';
+import type { ChatMessage } from '../llm/model.service';
 
 /**
- * An LLM grader for replayed replies. It compares a reply with the hotel's
+ * An LLM grader for replies. It compares a reply with the hotel's
  * material and, when there is one, with what staff actually answered.
- * Only the replay tool uses it; it never runs on a guest turn.
+ * The replay tool uses it, and ReplyJudgeService grades a sample of live replies
+ * after they are sent. It never delays or changes a guest's reply.
  */
 
 /** Must stay the first line of the system prompt (the fake model keys on it). */

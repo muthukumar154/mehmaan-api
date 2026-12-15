@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { tokenise } from '../common/text';
 import { ConfigService } from '../config/config.service';
+import { observe } from '../observability/tracing';
 import { fetchJson, withRetry } from './resilience';
 
 /**
@@ -78,6 +79,7 @@ export function fakeEmbedding(text: string): number[] {
 
 interface OpenAiEmbeddingResponse {
   data?: Array<{ embedding?: number[]; index?: number }>;
+  usage?: { prompt_tokens?: number };
   error?: { message?: string };
 }
 
@@ -178,7 +180,24 @@ export class EmbeddingsService {
     return texts.map((text) => this.cache.get(this.cacheKey(provider, model, text)) as number[]);
   }
 
-  private async callOpenAi(texts: string[]): Promise<number[][]> {
+  private callOpenAi(texts: string[]): Promise<number[][]> {
+    return observe(
+      'embed-text',
+      'embedding',
+      { input: texts, model: this.config.embeddingModel },
+      async (embedding) => {
+        const { vectors, tokens } = await this.requestOpenAi(texts);
+        // The vectors are large and unreadable; the size is enough.
+        embedding.update({
+          output: { vectors: vectors.length, dimensions: EMBEDDING_DIMENSIONS },
+          usageDetails: { input: tokens },
+        });
+        return vectors;
+      },
+    );
+  }
+
+  private async requestOpenAi(texts: string[]): Promise<{ vectors: number[][]; tokens: number }> {
     const apiKey = this.config.openAiApiKey;
     if (!apiKey) throw new Error('OPENAI_API_KEY is not set.');
 
@@ -212,7 +231,7 @@ export class EmbeddingsService {
     }
 
     const ordered = [...rows].sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
-    return ordered.map((row, index) => {
+    const vectors = ordered.map((row, index) => {
       const embedding = row.embedding ?? [];
       if (embedding.length !== EMBEDDING_DIMENSIONS) {
         throw new Error(
@@ -221,6 +240,7 @@ export class EmbeddingsService {
       }
       return embedding;
     });
+    return { vectors, tokens: payload.usage?.prompt_tokens ?? 0 };
   }
 
   private warnRetry(error: unknown, attempt: number): void {

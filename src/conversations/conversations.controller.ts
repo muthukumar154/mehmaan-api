@@ -22,6 +22,7 @@ import { MessageRepository } from '../prisma/mongo/repositories/message.reposito
 import { MemberRepository } from '../prisma/mongo/repositories/organization.repository';
 import { isChannelName } from '../channels/channel.types';
 import { ChannelOutboundService } from '../channels/outbound.service';
+import { StaffCorrectionService } from '../conversation/staff-correction.service';
 import { RealtimeService } from '../realtime/realtime.service';
 
 /**
@@ -67,6 +68,7 @@ export class ConversationsController {
     private readonly outbound: ChannelOutboundService,
     private readonly audit: AuditLogRepository,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly corrections?: StaffCorrectionService,
   ) {}
 
   @Get()
@@ -250,6 +252,8 @@ export class ConversationsController {
     this.changed(hotel, conversation.id);
 
     if (created) {
+      // Never throws, and staff do not wait for it.
+      void this.corrections?.record(conversation, messageId, parsed.data.text);
       await this.audit.record({
         hotelId: hotel.id,
         actorUserId: actor.userId,

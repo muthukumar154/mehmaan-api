@@ -8,7 +8,7 @@ import type { Conversation, Hotel } from '../../src/generated/prisma-mongo';
 import type { CompletionRequest, CompletionResult } from '../../src/llm/model.service';
 import { completeStructured, type ModelRunner } from '../../src/llm/structured';
 import type { QaCase } from './cases';
-import { buildJudgePrompt, judgeSchema, type JudgeVerdict } from './judge';
+import { buildJudgePrompt, judgeSchema, type JudgeVerdict } from '../../src/agent/judge';
 
 /**
  * Replays exported cases through the production code paths without writing

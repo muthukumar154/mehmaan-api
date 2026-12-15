@@ -1,15 +1,15 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { Langfuse } from 'langfuse';
+import { Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
+import { startTracing, stopTracing } from './tracing';
 
 /**
- * Langfuse Cloud client. Optional: with no keys the service is a no-op so the
- * app runs offline and evals never need network access.
+ * Turns Langfuse tracing on at boot and flushes it on shutdown. Optional: with
+ * no keys nothing starts, so the app runs offline. The tracing itself is in
+ * `tracing.ts`.
  */
 @Injectable()
-export class LangfuseService implements OnModuleInit {
+export class LangfuseService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(LangfuseService.name);
-  private client: Langfuse | null = null;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -20,24 +20,21 @@ export class LangfuseService implements OnModuleInit {
       this.logger.warn('Langfuse keys are not set — tracing disabled.');
       return;
     }
-
-    this.client = new Langfuse({
-      publicKey,
-      secretKey,
-      baseUrl: this.config.langfuseBaseUrl,
-    });
-    this.logger.log('Langfuse tracing enabled.');
+    try {
+      startTracing({
+        publicKey,
+        secretKey,
+        baseUrl: this.config.langfuseBaseUrl,
+        environment: this.config.langfuseEnvironment,
+        sampleRate: this.config.langfuseSampleRate,
+      });
+      this.logger.log(`Langfuse tracing enabled (${this.config.langfuseEnvironment}).`);
+    } catch (error) {
+      this.logger.error(`Langfuse tracing could not start: ${(error as Error).message}`);
+    }
   }
 
-  get enabled(): boolean {
-    return this.client !== null;
-  }
-
-  trace(input: { name: string; metadata?: Record<string, unknown>; userId?: string }) {
-    return this.client?.trace(input) ?? null;
-  }
-
-  async flush(): Promise<void> {
-    await this.client?.flushAsync();
+  async onApplicationShutdown(): Promise<void> {
+    await stopTracing();
   }
 }

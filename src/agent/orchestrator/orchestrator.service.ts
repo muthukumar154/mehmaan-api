@@ -6,8 +6,8 @@ import { QuoteService, type StayQuote } from '../../booking/quote.service';
 import { nightsBetween, type StaySlots } from '../../booking/stay';
 import type { CompletionRequest, CompletionResult } from '../../llm/model.service';
 import { ModelService } from '../../llm/model.service';
-import { completeStructured, type ModelRunner } from '../../llm/structured';
-import { LangfuseService } from '../../observability/langfuse.service';
+import { completeStructured, type ModelRunner, type StructuredResult } from '../../llm/structured';
+import { observe, type Observation, type ObservationUpdate } from '../../observability/tracing';
 import { historyMessages, type PromptTurn } from '../prompt-parts';
 import type { ReplyDecision } from '../reply.schema';
 import { effectiveAgent, resolveAgentConfig, type ResolvedAgentConfig } from './agent-config';
@@ -130,28 +130,52 @@ export class OrchestratorService {
     private readonly models: ModelService,
     @Optional() private readonly bookings?: BookingService,
     @Optional() private readonly quotes?: QuoteService,
-    @Optional() private readonly langfuse?: LangfuseService,
   ) {}
 
-  async run(input: OrchestratorInput, runner?: ModelRunner): Promise<OrchestratorResult> {
+  run(input: OrchestratorInput, runner?: ModelRunner): Promise<OrchestratorResult> {
+    return observe(
+      'orchestrate-reply',
+      'agent',
+      { input: { message: input.message, stay: input.stay ?? null } },
+      async (span) => {
+        const result = await this.decide(input, runner);
+        span.update({
+          output: result.decision,
+          metadata: {
+            route: result.route,
+            agents: result.agents,
+            modelCalls: result.modelCalls,
+            inquiryAction: result.inquiryAction,
+            verification: result.verification,
+            degraded: result.degraded,
+          },
+        });
+        return result;
+      },
+    );
+  }
+
+  private async decide(
+    input: OrchestratorInput,
+    runner: ModelRunner | undefined,
+  ): Promise<OrchestratorResult> {
     const config = resolveAgentConfig(input.hotel);
     const budget = new BudgetedRunner(runner ?? this.models, config.maxModelCalls);
     const steps: OrchestratorStep[] = [];
     const degraded: string[] = [];
     const now = input.now ?? new Date();
-    const trace = this.langfuse?.trace({
-      name: 'guest-turn.orchestrator',
-      userId: input.conversation.id,
-      metadata: { hotel: input.hotel.slug, channel: input.conversation.channel },
-    });
 
     // ── Input guard: no model sees an injection attempt or gibberish ───────
-    const guard = inspectInput(input.message);
+    const guard = await observe('check-input', 'guardrail', { input: input.message }, (span) => {
+      const checked = inspectInput(input.message);
+      span.update({
+        output: { block: checked.block, flags: checked.flags },
+        ...(checked.block ? { level: 'WARNING' as const } : {}),
+      });
+      return Promise.resolve(checked);
+    });
     if (guard.flags.includes('too_long')) degraded.push('input_truncated');
-    if (guard.block) {
-      trace?.update({ output: { guard: guard.flags }, metadata: { degraded } });
-      return guardedResult(input, guard.block, guard.flags, degraded);
-    }
+    if (guard.block) return guardedResult(input, guard.block, guard.flags, degraded);
     input = { ...input, message: guard.text };
 
     const inquiry = await this.currentInquiry(input.conversation);
@@ -164,12 +188,7 @@ export class OrchestratorService {
     let quote: StayQuote | null = null;
     if (agents.includes('booking') && this.quotes) {
       const started = performance.now();
-      quote = await this.quotes.quote(
-        input.hotel,
-        input.stay ?? null,
-        inquiry?.room?.name ?? input.conversation.context?.selectedRoom ?? null,
-        inquiry?.childAges ?? null,
-      );
+      quote = await this.liveQuote(this.quotes, input, inquiry);
       if (input.hotel.provider.type !== 'none') {
         steps.push({
           name: 'quote',
@@ -274,11 +293,23 @@ export class OrchestratorService {
     if (secondaryDecision && !merged.secondaryUsed) degraded.push('secondary_dropped');
 
     // ── Money amounts must match the booking system ────────────────────────
-    const facts = applyFactCheck(merged, primaryDecision, {
-      quote,
-      showPrices: input.hotel.provider.showPrices,
-      nights: nightsBetween(input.stay ?? null),
-    });
+    const facts = await observe(
+      'check-prices',
+      'guardrail',
+      { input: merged.decision.reply },
+      (span) => {
+        const checked = applyFactCheck(merged, primaryDecision, {
+          quote,
+          showPrices: input.hotel.provider.showPrices,
+          nights: nightsBetween(input.stay ?? null),
+        });
+        span.update({
+          output: checked.report,
+          ...(checked.report.ok ? {} : { level: 'WARNING' as const }),
+        });
+        return Promise.resolve(checked);
+      },
+    );
     if (facts.report.action === 'stripped') degraded.push('fact_check_failed');
     const secondaryUsed = merged.secondaryUsed && facts.report.action !== 'dropped_secondary';
 
@@ -288,21 +319,6 @@ export class OrchestratorService {
     ];
 
     const { inquiryAction, decision } = stripInquiryAction(facts.decision, route, primary);
-
-    trace?.update({
-      output: {
-        route,
-        agents: usedAgents,
-        steps,
-        modelCalls: budget.calls,
-        verification,
-        factCheck: facts.report,
-      },
-      metadata: { degraded },
-    });
-    for (const step of steps) {
-      trace?.event({ name: step.name, metadata: { ...step } });
-    }
 
     return {
       decision,
@@ -318,6 +334,57 @@ export class OrchestratorService {
       verification,
       factCheck: facts.report,
     };
+  }
+
+  private liveQuote(
+    quotes: QuoteService,
+    input: OrchestratorInput,
+    inquiry: Inquiry | null,
+  ): Promise<StayQuote | null> {
+    const get = () =>
+      quotes.quote(
+        input.hotel,
+        input.stay ?? null,
+        inquiry?.room?.name ?? input.conversation.context?.selectedRoom ?? null,
+        inquiry?.childAges ?? null,
+      );
+    // No booking system: nothing is looked up, so there is no step to show.
+    if (input.hotel.provider.type === 'none') return get();
+    return observe(
+      'fetch-live-rates',
+      'tool',
+      { input: input.stay ?? null, metadata: { provider: input.hotel.provider.type } },
+      async (span) => {
+        const quote = await get();
+        span.update({
+          output: quote && {
+            room: quote.quote.roomName,
+            nightlyRate: quote.quote.nightlyRate,
+            currency: quote.quote.currency,
+            roomChosen: quote.roomChosen,
+            options: quote.options.map((option) => ({
+              room: option.roomName,
+              nightlyRate: option.nightlyRate,
+            })),
+          },
+        });
+        return quote;
+      },
+    );
+  }
+
+  /** A model step and its parsed result; its completions nest under it. */
+  private modelStep<T>(
+    name: string,
+    type: 'agent' | 'chain' | 'evaluator',
+    attributes: ObservationUpdate,
+    run: () => Promise<StructuredResult<T>>,
+  ): Promise<StructuredResult<T>> {
+    return observe(name, type, attributes, async (span: Observation) => {
+      const result = await run();
+      span.update({ output: result.value, metadata: { repaired: result.repaired } });
+      return result;
+    });
   }
 
   /**
@@ -348,14 +415,20 @@ export class OrchestratorService {
     const started = performance.now();
     try {
       const prompt = buildVerifierPrompt({ reply: decision.reply, context });
-      const result = await completeStructured({
-        model: budget,
-        system: prompt.system,
-        messages: prompt.messages,
-        schema: verifierSchema,
-        maxTokens: 500,
-        temperature: 0,
-      });
+      const result = await this.modelStep(
+        'verify-answer',
+        'evaluator',
+        { input: decision.reply },
+        () =>
+          completeStructured({
+            model: budget,
+            system: prompt.system,
+            messages: prompt.messages,
+            schema: verifierSchema,
+            maxTokens: 500,
+            temperature: 0,
+          }),
+      );
       steps.push({
         name: 'verify:info',
         ms: ms(started),
@@ -418,13 +491,19 @@ export class OrchestratorService {
         message: input.message,
         history: historyMessages(input.history),
       });
-      const result = await completeStructured({
-        model: budget,
-        system: prompt.system,
-        messages: prompt.messages,
-        schema: classifierSchema,
-        maxTokens: 80,
-      });
+      const result = await this.modelStep(
+        'classify-message',
+        'chain',
+        { input: input.message },
+        () =>
+          completeStructured({
+            model: budget,
+            system: prompt.system,
+            messages: prompt.messages,
+            schema: classifierSchema,
+            maxTokens: 80,
+          }),
+      );
       steps.push({
         name: 'router',
         ms: ms(started),
@@ -457,16 +536,22 @@ export class OrchestratorService {
     const name = `${context.mode}:${agent}`;
     const started = performance.now();
     try {
-      const result = await completeStructured({
-        model: budget,
-        system: prompt.system,
-        messages: prompt.messages,
-        schema: specialist.schema,
-        // One cache bucket per hotel, agent and mode: they share a prompt prefix.
-        cacheKey: `${agent}:${context.mode}:${context.hotel.slug ?? context.hotel.name}`,
-        maxTokens:
-          context.mode === 'secondary' ? Math.min(300, settings.maxTokens) : settings.maxTokens,
-      });
+      const result = await this.modelStep(
+        `answer-${agent}`,
+        'agent',
+        { input: context.message, metadata: { mode: context.mode } },
+        () =>
+          completeStructured({
+            model: budget,
+            system: prompt.system,
+            messages: prompt.messages,
+            schema: specialist.schema,
+            // One cache bucket per hotel, agent and mode: they share a prompt prefix.
+            cacheKey: `${agent}:${context.mode}:${context.hotel.slug ?? context.hotel.name}`,
+            maxTokens:
+              context.mode === 'secondary' ? Math.min(300, settings.maxTokens) : settings.maxTokens,
+          }),
+      );
       steps.push({
         name,
         ms: ms(started),

@@ -9,6 +9,7 @@ coverage/
 .DS_Store
 .runtime/
 
-# QA cases and reports hold (redacted) guest messages: keep them local.
+# QA cases and reports hold (redacted) guest messages: never commit them.
+# Only `pnpm qa:replay --langfuse` sends cases anywhere.
 scripts/qa/cases/
 scripts/qa/reports/

@@ -27,6 +27,8 @@ import { BookingLinkService } from '../booking/booking-link.service';
 import { mergeStay, nightsBetween, todayIn, type StaySlots } from '../booking/stay';
 import { toSlots } from '../booking/booking.service';
 import { resolveAgentConfig } from '../agent/orchestrator/agent-config';
+import { ReplyJudgeService } from '../agent/reply-judge.service';
+import { maskNames, observe, score, startTrace, type Observation } from '../observability/tracing';
 import { ContentService, type ContentAnswer } from '../content/content.service';
 import { pickedRoom, roomChoices, roomsIntro } from '../booking/room-cards';
 import { BookingStepService, type BookingStep } from '../booking/booking-step';
@@ -129,6 +131,7 @@ export class ConversationTurnService {
     @Optional() private readonly bookingSteps?: BookingStepService,
     @Optional() private readonly bookingLinks?: BookingLinkService,
     @Optional() private readonly answerCache?: AnswerCacheService,
+    @Optional() private readonly judge?: ReplyJudgeService,
   ) {}
 
   /**
@@ -171,11 +174,31 @@ export class ConversationTurnService {
     }
   }
 
-  async run(input: TurnInput): Promise<TurnResult> {
+  run(input: TurnInput): Promise<TurnResult> {
+    const { hotel, conversation } = input;
+    return startTrace(
+      {
+        name: 'answer-guest',
+        input: input.text,
+        metadata: { inboundMessageId: input.inboundMessageId },
+        // On every step, so cost and speed can be filtered per hotel.
+        shared: { hotel: hotel.slug, channel: conversation.channel },
+        // Never channelUserId: on WhatsApp it is the guest's phone number.
+        sessionId: conversation.id,
+        userId: conversation.leadId,
+        tags: [conversation.channel, hotel.slug],
+        names: [conversation.contact?.name, conversation.contact?.username],
+      },
+      (trace) => this.runTurn(input, trace),
+    );
+  }
+
+  private async runTurn(input: TurnInput, trace: Observation): Promise<TurnResult> {
     const started = performance.now();
     const { hotel, conversation } = input;
 
     const fresh = await this.conversations.findById(conversation.id);
+    maskNames([fresh?.contact?.name, fresh?.contact?.username]);
     const history: PromptTurn[] = ((fresh?.messages ?? []) as unknown as PromptTurn[]).filter(
       (turn) => (turn as unknown as { id?: string }).id !== input.inboundMessageId,
     );
@@ -267,7 +290,7 @@ export class ConversationTurnService {
         : null;
     const cached: CachedAnswer | null =
       fingerprint && this.answerCache
-        ? await this.answerCache.lookup({
+        ? await this.cachedAnswer(this.answerCache, {
             hotelId: hotel.id,
             language: cacheLanguage,
             question: input.text,
@@ -377,13 +400,22 @@ export class ConversationTurnService {
           supportsInteractive: input.supportsInteractive,
           stay: knownStay,
         });
-        const structured = await completeStructured({
-          model: this.models,
-          system: prompt.system,
-          messages: prompt.messages,
-          schema: replyDecisionSchema,
-          maxTokens: 700,
-        });
+        const structured = await observe(
+          'answer-single-prompt',
+          'agent',
+          { input: input.text },
+          async (span) => {
+            const result = await completeStructured({
+              model: this.models,
+              system: prompt.system,
+              messages: prompt.messages,
+              schema: replyDecisionSchema,
+              maxTokens: 700,
+            });
+            span.update({ output: result.value, metadata: { repaired: result.repaired } });
+            return result;
+          },
+        );
         completion = structured.completion;
         decision = structured.value;
       }
@@ -536,6 +568,8 @@ export class ConversationTurnService {
       provider: completion.provider,
       model: completion.model,
       degraded,
+      // Lets later scores (staff corrections) find this turn in Langfuse.
+      ...(trace.traceId ? { traceId: trace.traceId } : {}),
       sources: chunks,
       overrides: overrides.map((override) => override.id),
       inquiry: capture
@@ -718,7 +752,70 @@ export class ConversationTurnService {
       },
     };
 
+    trace.update({
+      output: safeReply,
+      metadata: {
+        // A model name, or what answered without one (answer-cache, booking-step…).
+        answeredBy: orchestrated
+          ? 'orchestrator'
+          : completion.provider === 'none'
+            ? completion.model
+            : 'single-prompt',
+        route: orchestrated?.route ?? null,
+        intent: decision.intent,
+        handoffReason: decision.needsHuman ? (decision.handoffReason ?? null) : null,
+        followUp: retrieved.retrieval.followUp,
+        degraded,
+        outboundMessageId: outboundId,
+        inquiryId: result.inquiryId,
+      },
+    });
+    scoreTurn(trace.traceId, result, orchestrated);
+
+    // Only plain knowledge answers: live prices and booking details are not in
+    // the material the judge compares with, so it would call them ungrounded.
+    const knowledgeAnswer = orchestrated
+      ? orchestrated.agents.length === 1 && orchestrated.agents[0] === 'info'
+      : true;
+    if (
+      knowledgeAnswer &&
+      (completion.provider === 'openai' || completion.provider === 'gemini') &&
+      !shownQuote &&
+      !capture &&
+      !input.bookingForm
+    ) {
+      // Never throws, and the guest does not wait for it.
+      void this.judge?.grade({
+        traceId: trace.traceId,
+        conversationId: conversation.id,
+        message: input.text,
+        reply: safeReply,
+        context: contextText,
+        names: [
+          conversation.contact?.name,
+          conversation.contact?.username,
+          fresh?.contact?.name,
+          fresh?.contact?.username,
+        ],
+      });
+    }
+
     return result;
+  }
+
+  private cachedAnswer(
+    cache: AnswerCacheService,
+    input: Parameters<AnswerCacheService['lookup']>[0],
+  ): Promise<CachedAnswer | null> {
+    return observe('check-answer-cache', 'span', { input: input.question }, async (span) => {
+      const cached = await cache.lookup(input);
+      span.update({
+        output: cached
+          ? { hit: true, match: cached.match, similarity: cached.similarity, answer: cached.answer }
+          : { hit: false },
+      });
+      return cached;
+    });
   }
 
   /** Never throws: without a link the reply still goes out, as plain text. */
@@ -773,6 +870,27 @@ export class ConversationTurnService {
       );
     }
   }
+}
+
+/** Quality signals the turn already computed, as Langfuse scores. */
+function scoreTurn(
+  traceId: string | null,
+  result: TurnResult,
+  orchestrated: OrchestratorResult | null,
+): void {
+  const add = (name: string, value: number | boolean, comment?: string | null) =>
+    score({ traceId, name, value, comment });
+
+  add('handoff', result.needsHuman);
+  add('knowledge_gap', result.knowledgeGapWorthy);
+  add('fallback', result.degraded.includes('orchestrator_fallback'));
+  // Replies made without a model carry a fixed confidence, not a judgement.
+  if (result.provider !== 'none') add('confidence', result.confidence);
+  if (!orchestrated) return;
+  if (orchestrated.verification.ran) {
+    add('unsupported_claims', orchestrated.verification.unsupported.length);
+  }
+  add('price_violation', !orchestrated.factCheck.ok);
 }
 
 /**

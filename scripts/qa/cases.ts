@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto';
+import { redact } from '../../src/common/redact';
 import { normalizeQuestion } from '../../src/common/text.util';
 import { followUpReason } from '../../src/knowledge/follow-up';
+
+export { redact };
 
 /**
  * Test cases built from real conversations, and the redaction that makes them
@@ -163,27 +166,6 @@ export function gapHash(question: string): string {
   return createHash('sha256').update(normalizeQuestion(question)).digest('hex');
 }
 
-/**
- * Removes what identifies a guest: emails, card-like numbers, phone numbers and
- * the contact's own name. Dates, times, prices and room numbers stay.
- */
-export function redact(text: string, names: Array<string | null | undefined> = []): string {
-  let out = text
-    .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '<EMAIL>')
-    .replace(/\b(?:\d[ -]?){12,18}\d\b/g, '<CARD>')
-    .replace(/(?<![\w/])\+?\d[\d -]{8,14}\d(?![\w/])/g, (match) =>
-      match.replace(/\D/g, '').length >= 10 ? '<PHONE>' : match,
-    );
-  const tokens = names
-    .flatMap((name) => (name ?? '').split(/[\s@._]+/))
-    .map((token) => token.trim())
-    .filter((token) => token.length >= 3);
-  for (const token of new Set(tokens)) {
-    out = out.replace(new RegExp(`\\b${escapeRegExp(token)}\\b`, 'giu'), '<NAME>');
-  }
-  return out;
-}
-
 function isTurn(message: StoredMessage): boolean {
   return (
     (message.role === 'guest' || message.role === 'agent' || message.role === 'staff') &&
@@ -212,8 +194,4 @@ function num(value: unknown): number | null {
 
 function isString(value: unknown): value is string {
   return typeof value === 'string';
-}
-
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

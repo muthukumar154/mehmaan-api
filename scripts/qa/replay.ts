@@ -16,14 +16,17 @@ import type { BookingService } from '../../src/booking/booking.service';
 import { ConversationRepository } from '../../src/prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../../src/prisma/mongo/repositories/hotel.repository';
 import { MessageRepository } from '../../src/prisma/mongo/repositories/message.repository';
+import { startTracing, stopTracing } from '../../src/observability/tracing';
 import type { QaCase } from './cases';
 import { flag, listArg, numberArg, arg } from './cli';
+import { replayToLangfuse } from './langfuse-run';
 import {
   estimateCalls,
   renderMarkdown,
   replayAll,
   summarize,
   type ReplayMode,
+  type ReplayResult,
   type Variant,
 } from './replay-core';
 
@@ -31,11 +34,15 @@ import {
  * Replays exported cases against the hotel's real knowledge base and model.
  *
  *   pnpm qa:replay --file scripts/qa/cases/<file>.jsonl
- *     [--modes legacy,orchestrator] [--follow-up on,off] [--limit 50] [--judge] [--yes]
+ *     [--modes legacy,orchestrator] [--follow-up on,off] [--limit 50] [--judge] [--langfuse] [--yes]
  *
  * Makes real model calls (it prints the estimate first and needs --yes above
  * 200). Stores nothing, sends nothing, calls no booking system. Writes the
  * report to scripts/qa/reports/ (git-ignored).
+ *
+ * --langfuse also uploads the redacted cases and the results to Langfuse, as a
+ * dataset and one run per variant. Without it nothing leaves this machine
+ * except the model calls.
  */
 
 const COST_CONFIRM_ABOVE = 200;
@@ -76,6 +83,11 @@ async function main(): Promise<void> {
   }
 
   const config = new ConfigService();
+  const { langfusePublicKey: publicKey, langfuseSecretKey: secretKey } = config;
+  const upload = flag('langfuse');
+  if (upload && (!publicKey || !secretKey)) {
+    throw new Error('--langfuse needs LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY.');
+  }
   const embeddings = new EmbeddingsService(config);
   const models = new ModelService(config);
   const turns = new ConversationTurnService(
@@ -89,15 +101,32 @@ async function main(): Promise<void> {
   // or a booking system.
   const orchestrator = new OrchestratorService(models);
 
-  const results = await replayAll(
-    cases,
-    variants,
-    { turns, orchestrator, model: models, hotel },
-    {
-      judge,
-      onProgress: (done, total) => process.stdout.write(`\r  ${done}/${total}`),
-    },
-  );
+  const deps = { turns, orchestrator, model: models, hotel };
+  const options = {
+    judge,
+    onProgress: (done: number, total: number) => void process.stdout.write(`\r  ${done}/${total}`),
+  };
+  let results: ReplayResult[];
+  if (upload && publicKey && secretKey) {
+    // Every case is traced: an experiment is missing any case that is not.
+    const client = startTracing({
+      publicKey,
+      secretKey,
+      baseUrl: config.langfuseBaseUrl,
+      environment: 'qa',
+    });
+    try {
+      const dataset = `qa/${hotel.slug}/${basename(file, '.jsonl')}`;
+      const uploaded = await replayToLangfuse(client, dataset, cases, variants, deps, options);
+      results = uploaded.results;
+      console.log(`\nLangfuse dataset: ${dataset}`);
+      for (const url of uploaded.urls) console.log(`  ${url}`);
+    } finally {
+      await stopTracing(15_000);
+    }
+  } else {
+    results = await replayAll(cases, variants, deps, options);
+  }
   process.stdout.write('\n');
 
   const report = summarize(hotel.slug, results);

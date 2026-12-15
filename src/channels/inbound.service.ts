@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Conversation, ConversationContact, Hotel } from '../generated/prisma-mongo';
+import { StaffCorrectionService } from '../conversation/staff-correction.service';
 import { ConversationTurnService } from '../conversation/turn.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
@@ -76,6 +77,7 @@ export class ChannelInboundService {
     @Optional() private readonly content?: ContentService,
     @Optional() private readonly bookingLinks?: BookingLinkService,
     @Optional() private readonly formRecorder?: BookingFormRecorder,
+    @Optional() private readonly corrections?: StaffCorrectionService,
   ) {}
 
   async handle(turn: InboundTurn): Promise<void> {
@@ -469,6 +471,7 @@ export class ChannelInboundService {
     });
 
     this.publish('message.created', hotel.id, conversation.id);
+    void this.corrections?.record(conversation, id, turn.text);
     if (conversation.status === 'opted_out') return;
     await this.conversations.setBotPaused(conversation.id, true);
     await this.conversations.setHandoff(conversation.id, { reason: `staff_${turn.channel}_app` });

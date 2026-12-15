@@ -122,7 +122,7 @@ src/
   knowledge/      chunking, embeddings-backed ingestion, hybrid retrieval
   llm/            model client, structured output, embeddings, HTTP resilience
   health/         dependency health endpoint
-  observability/  Langfuse client
+  observability/  Langfuse tracing and scores
   common/         crypto, intents, phone and text helpers, Zod pipe
 prisma/
   mongo/          app-data schema
@@ -134,6 +134,54 @@ scripts/
   seed/           pilot hotel seed
   spike/          one-off verification scripts
 ```
+
+## Agent traces (Langfuse)
+
+Every guest turn that runs the agent is one trace in Langfuse. Create a project
+at https://jp.cloud.langfuse.com, put its keys in `.env` and restart; without
+keys nothing is sent.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | – | project API keys; they work only in the project's region |
+| `LANGFUSE_BASE_URL` | – | `https://jp.cloud.langfuse.com` |
+| `LANGFUSE_TRACING_ENVIRONMENT` | `NODE_ENV` | one project holds every environment, told apart by this tag |
+| `LANGFUSE_SAMPLE_RATE` | `1` | share of turns traced |
+| `LANGFUSE_JUDGE_SAMPLE_RATE` | `0.1` | share of knowledge answers graded by a model (one extra call each; `0` = off) |
+
+```
+answer-guest                 guest message → reply
+├─ retrieve-knowledge        query → chunks with scores
+│  └─ embed-text
+├─ check-answer-cache        hit or miss
+└─ orchestrate-reply         twice when a stay is re-quoted
+   ├─ check-input
+   ├─ classify-message       only when the rules are unsure
+   ├─ fetch-live-rates       hotels with a booking system
+   ├─ answer-<agent>         info, booking, escalation, smalltalk
+   │  └─ generate-completion one per provider attempt; a second can be a JSON repair
+   ├─ verify-answer
+   └─ check-prices
+```
+
+`answer-single-prompt` replaces `orchestrate-reply` for hotels without the
+orchestrator, and follows it on a fallback. Catalogue, booking-button and cached
+replies have no model call. Messages sent while the bot is paused have no trace.
+Dashboards and filters refer to these names: treat them as an API.
+
+**Scores:** `handoff`, `knowledge_gap`, `fallback`, `confidence`,
+`unsupported_claims`, `price_violation`; `staff_corrected` when staff write
+right after a bot reply that was not a handoff (WhatsApp and Instagram);
+`judge_helpful` (1–5) and `judge_grounded` on the graded sample.
+
+**Guest data:** phone numbers, emails, card numbers, the contact's name, booking
+links and API keys are masked before anything is sent (`src/common/redact.ts`).
+Masking is by pattern: another name typed in a message can get through. The
+hotel's own phone and email are masked too. Anyone with access to the project
+can read production chats.
+
+To add a step, wrap it in `observe()` from `src/observability/tracing.ts`. It
+does nothing outside a trace and can never fail a reply.
 
 ## API (week 1)
 
@@ -461,7 +509,7 @@ leak into a real answer.
 - [x] Dual Prisma clients and connection-checked services
 - [x] Typed config module (Zod), no scattered `process.env`
 - [x] `/api/health` with per-dependency status
-- [x] Sentry init (no-op without a DSN), Langfuse Cloud client (no-op without keys)
+- [x] Sentry init (no-op without a DSN), Langfuse tracing (no-op without keys)
 - [x] Eval runner and smoke case
 - [x] Better Auth on MongoDB spike: 4/4 checks against a real replica set
       (`pnpm spike:auth-mongo`)

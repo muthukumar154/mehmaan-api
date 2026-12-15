@@ -282,6 +282,18 @@ export class ConfigService {
     return clean(this.env.LANGFUSE_BASE_URL);
   }
 
+  get langfuseEnvironment(): string {
+    return this.env.LANGFUSE_TRACING_ENVIRONMENT ?? this.env.NODE_ENV;
+  }
+
+  get langfuseSampleRate(): number {
+    return this.env.LANGFUSE_SAMPLE_RATE;
+  }
+
+  get langfuseJudgeSampleRate(): number {
+    return this.env.LANGFUSE_JUDGE_SAMPLE_RATE;
+  }
+
   private assertProductionConfig(): void {
     if (!this.isProduction) {
       if (!clean(this.env.MONGODB_URL)) {

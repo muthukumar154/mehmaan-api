@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { lexicalCoverage, stripHeadingPath, tokenise } from '../common/text';
 import { EmbeddingsService, EMBEDDING_DIMENSIONS } from '../llm/embeddings.service';
+import { observe } from '../observability/tracing';
 import { mmrSelect, reciprocalRankFusion, type Fused } from './fusion';
 import { KnowledgeRepository, type RetrievedChunk } from './knowledge.repository';
 
@@ -65,7 +66,33 @@ export class RetrievalService {
     private readonly embeddings: EmbeddingsService,
   ) {}
 
-  async search(hotelId: string, query: string, options: SearchOptions = {}): Promise<SearchResult> {
+  search(hotelId: string, query: string, options: SearchOptions = {}): Promise<SearchResult> {
+    return observe('retrieve-knowledge', 'retriever', { input: query }, async (span) => {
+      const result = await this.find(hotelId, query, options);
+      span.update({
+        output: result.chunks.map((chunk) => ({
+          source: chunk.sourceTitle,
+          content: chunk.content,
+          score: Number(chunk.score.toFixed(4)),
+          // Position in the vector, full-text and trigram lists.
+          ranks: chunk.ranks,
+        })),
+        metadata: {
+          notices: result.overrides.map((override) => override.title),
+          degraded: result.degraded,
+          timings: result.timings,
+        },
+        ...(result.degraded.length ? { level: 'WARNING' as const } : {}),
+      });
+      return result;
+    });
+  }
+
+  private async find(
+    hotelId: string,
+    query: string,
+    options: SearchOptions,
+  ): Promise<SearchResult> {
     const trimmed = query.trim();
     if (trimmed.length < 2) throw new ServiceUnavailableException('Query is too short.');
 

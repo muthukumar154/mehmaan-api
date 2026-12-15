@@ -4,6 +4,8 @@ import { BookingModule } from '../booking/booking.module';
 import { ContentModule } from '../content/content.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { LlmModule } from '../llm/llm.module';
+import { ReplyJudgeService } from '../agent/reply-judge.service';
+import { StaffCorrectionService } from './staff-correction.service';
 import { ConversationTurnService } from './turn.service';
 
 /**
@@ -13,7 +15,12 @@ import { ConversationTurnService } from './turn.service';
  */
 @Module({
   imports: [LlmModule, KnowledgeModule, BookingModule, ContentModule],
-  providers: [ConversationTurnService, OrchestratorService],
-  exports: [ConversationTurnService],
+  providers: [
+    ConversationTurnService,
+    OrchestratorService,
+    ReplyJudgeService,
+    StaffCorrectionService,
+  ],
+  exports: [ConversationTurnService, StaffCorrectionService],
 })
 export class ConversationModule {}

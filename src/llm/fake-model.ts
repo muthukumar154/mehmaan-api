@@ -23,7 +23,7 @@ const MAX_REPLY_CHARS = 600;
 const ROUTER_MARKER = 'ROUTER CLASSIFIER';
 /** Must match VERIFIER_MARKER in agent/orchestrator/verifier.ts. */
 const VERIFIER_MARKER = 'GROUNDING VERIFIER';
-/** Must match JUDGE_MARKER in scripts/qa/judge.ts. */
+/** Must match JUDGE_MARKER in src/agent/judge.ts. */
 const JUDGE_MARKER = 'REPLY JUDGE';
 
 export function fakeCompletion(request: CompletionRequest): string {

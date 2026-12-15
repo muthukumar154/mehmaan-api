@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
+import { observe } from '../observability/tracing';
 import { fakeCompletion } from './fake-model';
 import { fetchJson, withRetry } from './resilience';
 
@@ -44,7 +45,8 @@ export interface CompletionResult {
   latencyMs: number;
   /** How many providers were tried before this one succeeded. */
   fallbacks: number;
-  usage?: { input: number; output: number };
+  /** `cached` is the part of `input` served from the provider's prompt cache. */
+  usage?: { input: number; output: number; cached?: number };
 }
 
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
@@ -84,13 +86,21 @@ export function modelFor(provider: 'openai' | 'gemini', configured: string | und
 
 interface OpenAiResponse {
   choices?: Array<{ message?: { content?: string } }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  };
   error?: { message?: string };
 }
 
 interface GeminiResponse {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    cachedContentTokenCount?: number;
+  };
   error?: { message?: string };
 }
 
@@ -148,7 +158,7 @@ export class ModelService {
     for (let index = 0; index < chain.length; index += 1) {
       const provider = chain[index];
       try {
-        const result = await this.call(provider, request);
+        const result = await this.traced(provider, request);
         return {
           ...result,
           latencyMs: Date.now() - started,
@@ -166,6 +176,53 @@ export class ModelService {
 
     throw new Error(
       `All chat providers failed. Last error: ${(lastError as Error | undefined)?.message ?? 'unknown'}`,
+    );
+  }
+
+  /** One generation per provider attempt, so a failover shows both. */
+  private traced(
+    provider: ModelProvider,
+    request: CompletionRequest,
+  ): Promise<Omit<CompletionResult, 'latencyMs' | 'fallbacks'>> {
+    const model =
+      provider === 'openai' || provider === 'gemini'
+        ? modelFor(provider, this.config.llmModel)
+        : undefined;
+    const temperature = request.temperature ?? this.config.llmTemperature;
+    return observe(
+      'generate-completion',
+      'generation',
+      {
+        input: [{ role: 'system', content: request.system }, ...request.messages],
+        model,
+        modelParameters: {
+          // As sent: OpenAI reasoning models get an effort, not a temperature.
+          ...((provider === 'openai' && model
+            ? openAiModelOptions(model, temperature)
+            : { temperature }) as Record<string, string | number>),
+          max_tokens: request.maxTokens ?? 500,
+        },
+        metadata: { provider },
+      },
+      async (generation) => {
+        const result = await this.call(provider, request);
+        const cached = Math.min(result.usage?.cached ?? 0, result.usage?.input ?? 0);
+        generation.update({
+          output: result.text,
+          model: result.model,
+          ...(result.usage
+            ? {
+                usageDetails: {
+                  // Cached tokens are priced separately, so they are not in `input`.
+                  input: result.usage.input - cached,
+                  output: result.usage.output,
+                  ...(cached ? { input_cached_tokens: cached } : {}),
+                },
+              }
+            : {}),
+        });
+        return result;
+      },
     );
   }
 
@@ -232,6 +289,7 @@ export class ModelService {
       usage: {
         input: payload.usage?.prompt_tokens ?? 0,
         output: payload.usage?.completion_tokens ?? 0,
+        cached: payload.usage?.prompt_tokens_details?.cached_tokens ?? 0,
       },
     };
   }
@@ -288,6 +346,7 @@ export class ModelService {
       usage: {
         input: payload.usageMetadata?.promptTokenCount ?? 0,
         output: payload.usageMetadata?.candidatesTokenCount ?? 0,
+        cached: payload.usageMetadata?.cachedContentTokenCount ?? 0,
       },
     };
   }
