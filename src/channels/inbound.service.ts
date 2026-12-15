@@ -192,8 +192,9 @@ export class ChannelInboundService {
     // said hello, the welcome is the whole answer.
     const firstContact = !conversation.messages?.length;
     const greeting = turn.kind === 'text' && Boolean(turn.text) && isGreeting(turn.text ?? '');
-    if (firstContact || greeting) void this.showTyping(adapter, hotel, turn);
-    const welcomed = (firstContact || greeting) && (await this.sendWelcome(hotel, reply));
+    const welcoming = firstContact || greeting;
+    if (welcoming) void this.showTyping(adapter, hotel, turn);
+    const welcomed = welcoming && (await this.sendWelcome(hotel, reply));
     if (welcomed && greeting) return;
 
     // "Book a room" opens the booking form straight away: no model call.
@@ -206,7 +207,7 @@ export class ChannelInboundService {
       return;
     }
 
-    await this.answer(hotel, adapter, conversation.id, turn, inboundId, null);
+    await this.answer(hotel, adapter, conversation.id, turn, inboundId, null, welcoming);
   }
 
   /**
@@ -366,6 +367,8 @@ export class ChannelInboundService {
     turn: AnswerTurn,
     inboundId: string,
     bookingForm: BookingFormData | null,
+    /** The welcome step already showed "typing…" for this message. */
+    typingShown = false,
   ): Promise<void> {
     // `conversation` is re-read by the turn service, so a staff pause that
     // happened while this job was queued is honoured inside `run` too.
@@ -375,7 +378,7 @@ export class ChannelInboundService {
 
     // Not awaited: the guest sees "typing…" while the model works, and a
     // failure here must never delay or block the actual reply.
-    void this.showTyping(adapter, hotel, turn);
+    if (!typingShown) void this.showTyping(adapter, hotel, turn);
 
     const result = await this.turns.run({
       hotel,

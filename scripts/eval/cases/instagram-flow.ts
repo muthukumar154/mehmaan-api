@@ -350,6 +350,12 @@ export const instagramFlowCase = {
       current = await conversations.findById(conversation.id);
       assertEqual(current?.botPaused, false, 'echo of a split part ignored');
 
+      // ── A later question from a known guest shows typing too ──────────
+      transport.actions.length = 0;
+      await handle(dm(`mid.${stamp}.later`, 'text', 'When is the pool open?'));
+      await deliverAll();
+      assertEqual(transport.actions.join(','), 'mark_seen,typing_on', 'typing on a later question');
+
       // ── Staff typing in the Instagram app pauses the bot ───────────────
       await handle(dm(`mid.${stamp}.staff`, 'echo', 'Hi, Riya here from the front desk!'));
       current = await conversations.findById(conversation.id);

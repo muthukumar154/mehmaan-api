@@ -298,6 +298,7 @@ export const whatsappFlowCase = {
         `breakfast answer sent: ${transport.sent[0].body}`,
       );
       assertEqual(transport.sent[0].to, waId, 'sent to the guest id');
+      assertEqual(transport.typing.length, 1, 'typing shown once on a first question');
 
       const agentMessage = stored.find((message) => message.role === 'agent');
       const sentMessage = await messages.findById(agentMessage!.id);
