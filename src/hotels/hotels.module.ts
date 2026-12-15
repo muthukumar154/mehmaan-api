@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { BookingModule } from '../booking/booking.module';
 import { HotelsController } from './hotels.controller';
+import { MetaAppController } from './meta-app.controller';
 import { MetaConnectController } from './meta-connect.controller';
 import { MetaConnectService } from './meta-connect.service';
 import { MetaGraph } from './meta-graph';
@@ -14,7 +15,12 @@ import { SecretsModule } from './secrets.module';
  */
 @Module({
   imports: [SecretsModule, BookingModule],
-  controllers: [HotelsController, PlatformHotelsController, MetaConnectController],
+  controllers: [
+    HotelsController,
+    PlatformHotelsController,
+    MetaConnectController,
+    MetaAppController,
+  ],
   providers: [MetaGraph, MetaConnectService],
   exports: [SecretsModule],
 })

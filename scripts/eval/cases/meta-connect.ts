@@ -2,6 +2,7 @@ import 'reflect-metadata';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { ConfigService } from '../../../src/config/config.service';
 import { HotelSecretService } from '../../../src/hotels/hotel-secret.service';
+import { MetaAppService } from '../../../src/hotels/meta-app.service';
 import { MetaConnectService } from '../../../src/hotels/meta-connect.service';
 import { MetaGraph, MetaGraphError } from '../../../src/hotels/meta-graph';
 import { mongoClient } from '../../../src/prisma/mongo.client';
@@ -112,7 +113,13 @@ export const metaConnectCase = {
     const hotels = new HotelRepository();
     const secrets = new HotelSecretService(new HotelSecretRepository(), config);
     const meta = new FakeMeta();
-    const service = new MetaConnectService(meta, secrets, hotels, config);
+    const service = new MetaConnectService(
+      meta,
+      secrets,
+      hotels,
+      config,
+      new MetaAppService(new HotelSecretRepository(), config),
+    );
     const stamp = Date.now().toString().slice(-9);
     const slug = `meta-eval-${stamp}`;
     const organization = await new OrganizationRepository().create({

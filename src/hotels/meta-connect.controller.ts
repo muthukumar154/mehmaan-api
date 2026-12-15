@@ -91,7 +91,7 @@ export class MetaConnectController {
     return connection;
   }
 
-  /** Registers the Meta app's webhook for a channel; this affects every hotel. */
+  /** Registers the Meta app's webhook for a channel; this affects every hotel on that app. */
   @Post(':channel/webhook')
   @HttpCode(200)
   async registerWebhook(
@@ -103,7 +103,7 @@ export class MetaConnectController {
     if (channel !== 'whatsapp' && channel !== 'instagram') {
       throw new BadRequestException('Unknown channel.');
     }
-    const check = await this.meta.registerWebhook(channel, body.callbackUrl);
+    const check = await this.meta.registerWebhook(hotel, channel, body.callbackUrl);
     await this.record(hotel, actor, `channels.${channel}.webhook`, {
       callbackUrl: check.value ?? null,
     });

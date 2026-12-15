@@ -351,15 +351,18 @@ jobs layers stay untouched.
 
 Routing is by provider id, never by guesswork: WhatsApp resolves
 `metadata.phone_number_id` to `hotel.channel.whatsappPhoneNumberId`, Instagram
-resolves `entry[].id` to `hotel.channel.instagramAccountId`. An unregistered id is
-recorded as `unroutable`, acknowledged with 200 and answered with silence, so Meta
+resolves `entry[].id` to `hotel.channel.instagramAccountId`. An unregistered id,
+when the server's own app signed it, is recorded as `unroutable`, acknowledged with 200 and answered with silence, so Meta
 stops retrying a message that can never be delivered.
 
 Instagram specifics:
 
-- Signatures use the Meta app secret (`META_APP_SECRET`, else
-  `WHATSAPP_APP_SECRET`), because Instagram Unified Login lives on the same app as
-  WhatsApp. The same app id suppresses our own echoes, so a reply sent from the
+- Signatures use the secret of the Meta app the business is on: its own, saved
+  encrypted from its Channels tab, else `META_APP_SECRET`, else
+  `WHATSAPP_APP_SECRET` (`MetaAppService`). One secret covers both channels because
+  Instagram Unified Login lives on the same app as WhatsApp. The account id in the
+  body only picks which secret to check, so one business's app can never deliver
+  messages to another. The same app id suppresses our own echoes, so a reply sent from the
   phone is stored once instead of being answered again.
 - Replies split at 1,000 characters (WhatsApp allows 4,096), preferring paragraph,
   sentence, then word boundaries, and never producing a sliver under a third of
@@ -618,7 +621,8 @@ winget install --id Cloudflare.cloudflared --accept-package-agreements --accept-
 ```
 
 Put the printed `https://*.trycloudflare.com` URL in `APP_BASE_URL` (no trailing
-slash), set `WHATSAPP_APP_SECRET` and `WHATSAPP_VERIFY_TOKEN` in `.env`, then:
+slash), set `WHATSAPP_VERIFY_TOKEN` in `.env` and the Meta app in the hotel's
+Channels tab in the admin console, then:
 
 ```powershell
 pnpm wa:set-secret pilot-hotel --phone-number-id <PNID> --waba-id <WABA>
@@ -670,7 +674,7 @@ before anyone outside the app's testers can DM it. Then:
 ```powershell
 pnpm ig:set-secret pilot-hotel          # picks the token's assigned account
 pnpm ig:check pilot-hotel
-pnpm ig:webhook --url https://<tunnel>  # callback /api/webhooks/instagram, `instagram` object
+pnpm ig:webhook --hotel <slug> --url https://<tunnel>  # callback /api/webhooks/instagram, `instagram` object
 ```
 
 `ig:set-secret` also subscribes the account to the app's `messages` field, which

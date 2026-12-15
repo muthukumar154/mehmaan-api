@@ -1,23 +1,13 @@
-import {
-  Controller,
-  ForbiddenException,
-  Get,
-  Logger,
-  Post,
-  Query,
-  Req,
-  Res,
-  ServiceUnavailableException,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Logger, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Public } from '../auth/decorators';
 import { inboundOrderingKey } from '../channels/jobs';
 import { ConfigService } from '../config/config.service';
+import { MetaAppService } from '../hotels/meta-app.service';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { OutboxJobRepository } from '../prisma/mongo/repositories/outbox.repository';
 import { WebhookEventRepository } from '../prisma/mongo/repositories/ops.repository';
-import { verifyHandshakeToken, verifyMetaSignature } from '../whatsapp/signature';
+import { verifyHandshakeToken } from '../whatsapp/signature';
 import { ECHO_DELAY_MS, INSTAGRAM_INBOUND_JOB, toInstagramJobPayload } from './jobs';
 import { parseInstagramWebhook } from './payload';
 
@@ -36,6 +26,7 @@ export class InstagramWebhookController {
     private readonly hotels: HotelRepository,
     private readonly events: WebhookEventRepository,
     private readonly jobs: OutboxJobRepository,
+    private readonly metaApp: MetaAppService,
   ) {}
 
   @Get()
@@ -61,33 +52,38 @@ export class InstagramWebhookController {
     @Req() request: Request & { rawBody?: Buffer },
     @Res() res: Response,
   ): Promise<void> {
-    // Unified Login webhooks come from the Meta app's `instagram` object and
-    // are signed with the Meta app secret.
-    const appSecret = this.config.metaAppSecret;
-    if (!appSecret) {
-      throw new ServiceUnavailableException('Instagram is not configured.');
-    }
-
-    const signature = request.header('x-hub-signature-256') ?? undefined;
-    if (!verifyMetaSignature({ rawBody: request.rawBody, header: signature, appSecret })) {
-      throw new UnauthorizedException('Invalid webhook signature.');
-    }
-
+    // Read before it is verified: the account it is for decides which app's
+    // secret must have signed it. Nothing is stored or queued until that passes.
     const parsed = parseInstagramWebhook(request.body);
+    if (!parsed.messages.length) {
+      res.status(200).json({ received: true, ignored: parsed.ignored });
+      return;
+    }
+
+    const accounts = await this.metaApp.verifyWebhook({
+      channel: 'instagram',
+      rawBody: request.rawBody,
+      signature: request.header('x-hub-signature-256') ?? undefined,
+      accountIds: parsed.messages.map((message) => message.accountId),
+      findHotel: (id) => this.hotels.findByInstagramAccountId(id),
+    });
+
     let queued = 0;
     let duplicates = 0;
     let unroutable = 0;
     let ownEchoes = 0;
 
     for (const message of parsed.messages) {
-      // An echo stamped with our own app id is a copy of a bot/inbox send.
-      const ownAppId = this.config.metaAppId;
+      const account = accounts.get(message.accountId);
+      if (!account) continue;
+      const { hotel, appId: ownAppId } = account;
+
+      // An echo stamped with the sending app's id is a copy of a bot/inbox send.
       if (message.kind === 'echo' && ownAppId && message.appId === ownAppId) {
         ownEchoes += 1;
         continue;
       }
 
-      const hotel = await this.hotels.findByInstagramAccountId(message.accountId);
       if (!hotel || !hotel.channel.instagramEnabled) {
         unroutable += 1;
         await this.events.recordOnce({

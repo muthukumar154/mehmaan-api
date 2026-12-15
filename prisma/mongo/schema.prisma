@@ -272,6 +272,9 @@ model HotelSecret {
   djuboApiKey                String?
   djuboHotelId               String?
   djuboTaHotelId             String?
+  /// The business's own Meta app; without one it uses the app in the server env.
+  metaAppId                  String?
+  metaAppSecret              String?
   updatedAt                  DateTime  @updatedAt
 
   @@map("hotel_secrets")

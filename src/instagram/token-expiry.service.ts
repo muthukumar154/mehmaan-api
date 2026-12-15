@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
 import { HotelSecretService } from '../hotels/hotel-secret.service';
+import { MetaAppService } from '../hotels/meta-app.service';
 import { HotelSecretRepository } from '../prisma/mongo/repositories/hotel-secret.repository';
 import { inspectInstagramToken, type InstagramTokenInfo } from './token-info';
 
@@ -37,6 +38,7 @@ export class InstagramTokenExpiryService implements OnApplicationBootstrap, OnMo
     private readonly config: ConfigService,
     private readonly secrets: HotelSecretService,
     private readonly repository: HotelSecretRepository,
+    private readonly metaApp: MetaAppService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -53,8 +55,10 @@ export class InstagramTokenExpiryService implements OnApplicationBootstrap, OnMo
   }
 
   async checkAll(
-    inspect: (token: string) => Promise<InstagramTokenInfo> = (token) =>
-      inspectInstagramToken(this.config, token),
+    inspect: (token: string, hotelId: string) => Promise<InstagramTokenInfo> = async (
+      token,
+      hotelId,
+    ) => inspectInstagramToken(this.config, await this.metaApp.credentials(hotelId), token),
   ): Promise<ExpiryCheckResult> {
     const rows = await this.repository.listInstagram();
     const result: ExpiryCheckResult = { checked: 0, warnings: 0 };
@@ -63,7 +67,7 @@ export class InstagramTokenExpiryService implements OnApplicationBootstrap, OnMo
       const credentials = await this.secrets.instagram(row.hotelId);
       if (!credentials) continue;
       try {
-        const info = await inspect(credentials.token);
+        const info = await inspect(credentials.token, row.hotelId);
         result.checked += 1;
         await this.secrets.setInstagramExpiry(row.hotelId, {
           expiresAt: info.expiresAt,

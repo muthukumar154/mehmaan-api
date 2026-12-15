@@ -1,18 +1,8 @@
-import {
-  Controller,
-  ForbiddenException,
-  Get,
-  Logger,
-  Post,
-  Query,
-  Req,
-  Res,
-  ServiceUnavailableException,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Logger, Post, Query, Req, Res } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { Public } from '../auth/decorators';
 import { ConfigService } from '../config/config.service';
+import { MetaAppService } from '../hotels/meta-app.service';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { OutboxJobRepository } from '../prisma/mongo/repositories/outbox.repository';
 import { WebhookEventRepository } from '../prisma/mongo/repositories/ops.repository';
@@ -25,7 +15,7 @@ import {
   whatsappStatusEventId,
 } from './jobs';
 import { parseWhatsappWebhook } from './payload';
-import { verifyHandshakeToken, verifyMetaSignature } from './signature';
+import { verifyHandshakeToken } from './signature';
 
 /**
  * WhatsApp Cloud API webhook.
@@ -45,6 +35,7 @@ export class WhatsAppWebhookController {
     private readonly hotels: HotelRepository,
     private readonly events: WebhookEventRepository,
     private readonly jobs: OutboxJobRepository,
+    private readonly metaApp: MetaAppService,
   ) {}
 
   @Get()
@@ -71,31 +62,31 @@ export class WhatsAppWebhookController {
     @Req() request: Request & { rawBody?: Buffer },
     @Res() res: Response,
   ): Promise<void> {
-    const appSecret = this.config.whatsappAppSecret;
-    if (!appSecret) {
-      // Fail loudly rather than accepting unsigned traffic.
-      throw new ServiceUnavailableException('WhatsApp is not configured.');
-    }
-
-    const signature = request.header('x-hub-signature-256') ?? undefined;
-    if (!verifyMetaSignature({ rawBody: request.rawBody, header: signature, appSecret })) {
-      throw new UnauthorizedException('Invalid webhook signature.');
-    }
-
-    // A verified payload we cannot interpret is Meta's problem; acking avoids
-    // an endless retry loop over something we will never handle.
+    // Read before it is verified: the number it is for decides which app's secret
+    // must have signed it. Nothing is stored or queued until that check passes.
     const parsed = parseWhatsappWebhook(request.body);
     if (!parsed.messages.length && !parsed.statuses.length) {
+      // Nothing we act on; acking avoids an endless retry loop.
       res.status(200).json({ received: true });
       return;
     }
+
+    const accounts = await this.metaApp.verifyWebhook({
+      channel: 'whatsapp',
+      rawBody: request.rawBody,
+      signature: request.header('x-hub-signature-256') ?? undefined,
+      accountIds: [...parsed.messages, ...parsed.statuses].map((item) => item.phoneNumberId),
+      findHotel: (id) => this.hotels.findByWhatsappPhoneNumberId(id),
+    });
 
     let queued = 0;
     let duplicates = 0;
     let unroutable = 0;
 
     for (const message of parsed.messages) {
-      const hotel = await this.hotels.findByWhatsappPhoneNumberId(message.phoneNumberId);
+      const account = accounts.get(message.phoneNumberId);
+      if (!account) continue;
+      const { hotel } = account;
       if (!hotel) {
         unroutable += 1;
         await this.events.recordOnce({
@@ -128,8 +119,10 @@ export class WhatsAppWebhookController {
     }
 
     for (const status of parsed.statuses) {
+      const account = accounts.get(status.phoneNumberId);
+      if (!account) continue;
+      const { hotel } = account;
       const eventId = whatsappStatusEventId(status);
-      const hotel = await this.hotels.findByWhatsappPhoneNumberId(status.phoneNumberId);
 
       const { queue } = await this.events.recordOnce({
         provider: 'whatsapp',
