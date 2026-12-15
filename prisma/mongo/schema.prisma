@@ -236,6 +236,9 @@ model Hotel {
   organizationId String @unique
   slug           String @unique
   name           String
+  /// hotel | retail. Missing means hotel, so existing documents need no
+  /// backfill. Read it through industryOf(), never directly.
+  industry       String?
   timezone       String @default("Asia/Kolkata")
   status         String @default("active")
 

@@ -1,0 +1,224 @@
+/**
+ * The real inbound and turn services over in-memory fakes: no database, no
+ * model, no Meta. Every side effect is recorded, so a test can state both what
+ * a business does with a message and what it must never touch.
+ */
+import type { Conversation, Hotel } from '../../../src/generated/prisma-mongo';
+import type { ReplyDecision } from '../../../src/agent/reply.schema';
+import type { InboundTurn } from '../../../src/channels/channel.types';
+import { ChannelInboundService } from '../../../src/channels/inbound.service';
+import { ConversationTurnService } from '../../../src/conversation/turn.service';
+import { HOTEL_DEFAULTS } from '../../../src/hotels/hotel-defaults';
+import { RetailTurnService } from '../../../src/retail/retail-turn.service';
+
+type Row = Record<string, unknown>;
+
+export function business(overrides: Row = {}): Hotel {
+  return {
+    id: 'b1',
+    organizationId: 'o1',
+    slug: 'pilot',
+    name: 'Pilot',
+    timezone: 'Asia/Kolkata',
+    status: 'active',
+    ...HOTEL_DEFAULTS,
+    persona: { ...HOTEL_DEFAULTS.persona, welcomeEnabled: true, welcomeMedia: null },
+    agent: null,
+    bookingPolicy: null,
+    kbVersion: 0,
+    ...overrides,
+  } as unknown as Hotel;
+}
+
+export function decision(overrides: Partial<ReplyDecision> = {}): ReplyDecision {
+  return {
+    reply: 'Breakfast is served from 7 to 10.',
+    intent: 'other',
+    confidence: 0.9,
+    needsHuman: false,
+    options: [],
+    ...overrides,
+  };
+}
+
+export function createFlow(hotel: Hotel, modelReply: ReplyDecision = decision()) {
+  /** Hotel-only and paid steps, by name, in the order they ran. */
+  const calls: string[] = [];
+  const prompts: string[] = [];
+  const stored: Row[] = [];
+  const queued: Row[] = [];
+  const enqueued: Row[] = [];
+  const handoffs: string[] = [];
+  const captured: Row[] = [];
+
+  const conversation = {
+    id: 'c1',
+    hotelId: hotel.id,
+    channel: 'whatsapp',
+    channelUserId: '919800000000',
+    status: 'open',
+    botPaused: false,
+    contact: { name: 'Asha', username: null, phone: null, locale: null },
+    context: null,
+    leadId: 'l1',
+    messages: [] as Row[],
+  };
+  const current = () => ({ ...conversation }) as unknown as Conversation;
+
+  const conversations = {
+    ensure: () => Promise.resolve(current()),
+    findById: () => Promise.resolve(current()),
+    findByChannelIdentity: () => Promise.resolve(current()),
+    startSessionIfResolved: () => Promise.resolve(),
+    update: (_id: string, data: Row) => {
+      Object.assign(conversation, data);
+      return Promise.resolve(current());
+    },
+    appendTurn: (_id: string, turn: Row) => {
+      conversation.messages = [...conversation.messages, turn];
+      return Promise.resolve();
+    },
+    setHandoff: (_id: string, handoff: { reason: string }) => {
+      handoffs.push(handoff.reason);
+      return Promise.resolve();
+    },
+    setBotPaused: (_id: string, paused: boolean) => {
+      conversation.botPaused = paused;
+      return Promise.resolve();
+    },
+  };
+  const messages = {
+    create: (row: Row) => {
+      stored.push(row);
+      return Promise.resolve(row);
+    },
+    findByProviderMessageId: (id: string) =>
+      Promise.resolve(stored.find((row) => row.providerMessageId === id) ?? null),
+    listByConversation: () => Promise.resolve([...stored, ...queued].reverse()),
+    latestInboundProviderId: () => Promise.resolve(null),
+  };
+  const spy =
+    <T>(name: string, result: T) =>
+    () => {
+      calls.push(name);
+      return Promise.resolve(result);
+    };
+
+  const turns = new ConversationTurnService(
+    conversations as never,
+    messages as never,
+    { search: spy('knowledge', { chunks: [], overrides: [], degraded: [] }) } as never,
+    {
+      complete: (request: { system: string }) => {
+        calls.push('model');
+        prompts.push(request.system);
+        return Promise.resolve({
+          text: JSON.stringify(modelReply),
+          provider: 'fake',
+          model: 'fake',
+          latencyMs: 0,
+          fallbacks: 0,
+        });
+      },
+    } as never,
+    {
+      capture: (input: Row) => {
+        calls.push('booking-capture');
+        captured.push(input);
+        return Promise.resolve(null);
+      },
+      cancel: spy('booking-cancel', null),
+      recordQuote: spy('booking-quote', null),
+    } as never,
+    undefined,
+    { answer: spy('catalogue', null) } as never,
+    { answer: spy('booking-step', null) } as never,
+    { create: spy('booking-link', 'https://example.test/book/t') } as never,
+    undefined,
+    undefined,
+    new RetailTurnService(conversations as never, messages as never),
+  );
+
+  const inbound = new ChannelInboundService(
+    { findById: () => Promise.resolve(hotel) } as never,
+    conversations as never,
+    messages as never,
+    { touch: () => Promise.resolve() } as never,
+    { record: spy('knowledge-gap', null) } as never,
+    { markProcessedByEventId: () => Promise.resolve() } as never,
+    {
+      queue: (row: Row) => {
+        queued.push({ role: 'agent', ...row });
+        return Promise.resolve({ messageId: `q${queued.length}`, created: true });
+      },
+      enqueue: (row: Row) => {
+        enqueued.push(row);
+        return Promise.resolve();
+      },
+    } as never,
+    turns,
+    {
+      get: () => ({
+        channel: 'whatsapp',
+        maxReplyChars: null,
+        interactive: {},
+        sendInteractive: () => Promise.resolve(null),
+        target: () => Promise.resolve({}),
+        showTyping: () => Promise.resolve(),
+      }),
+    } as never,
+    undefined,
+    undefined,
+    { welcomeCategories: () => Promise.resolve(['Dining']) } as never,
+    { create: spy('booking-link', 'https://example.test/book/t') } as never,
+    { record: spy('booking-form', undefined) } as never,
+  );
+
+  let sequence = 0;
+  const send = (text: string | null, extra: Partial<InboundTurn> = {}) =>
+    inbound.handle({
+      channel: 'whatsapp',
+      hotelId: hotel.id,
+      accountId: 'a1',
+      userId: '919800000000',
+      providerMessageId: `m${++sequence}`,
+      receivedAt: new Date().toISOString(),
+      kind: 'text',
+      text,
+      mediaType: null,
+      mediaId: null,
+      contactName: 'Asha',
+      username: null,
+      phone: null,
+      rawType: 'text',
+      choiceId: null,
+      replyToProviderMessageId: null,
+      ...extra,
+    });
+
+  /** A guest who has already been welcomed. */
+  const returning = () => {
+    conversation.messages = [{ id: 'old', direction: 'inbound', role: 'guest', text: 'earlier' }];
+  };
+
+  return {
+    inbound,
+    turns,
+    send,
+    returning,
+    conversation,
+    calls,
+    prompts,
+    stored,
+    queued,
+    enqueued,
+    handoffs,
+    captured,
+    replies: () => stored.filter((row) => row.direction === 'outbound'),
+  };
+}
+
+export function optionTitles(message: Row): string[] {
+  const payload = message.payload as { options?: Array<{ title: string }> } | undefined;
+  return (payload?.options ?? []).map((option) => option.title);
+}

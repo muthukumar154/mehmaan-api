@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, HttpCode, Post } from '@nestjs/c
 import { z } from 'zod';
 import type { Hotel } from '../generated/prisma-mongo';
 import { CurrentActor, CurrentHotel } from '../auth/current-user.decorator';
-import { HotelScoped, RequirePermission } from '../auth/decorators';
+import { ForIndustry, HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { ZodPipe } from '../common/zod.pipe';
 import { HotelSecretService } from '../hotels/hotel-secret.service';
@@ -33,6 +33,7 @@ const TIMEOUT_MS = 15_000;
 @Controller('api/admin/hotels/:slug/booking/djubo')
 @RequirePermission('platform:manage')
 @HotelScoped()
+@ForIndustry('hotel')
 export class DjuboTestController {
   constructor(
     private readonly client: HttpDjuboClient,

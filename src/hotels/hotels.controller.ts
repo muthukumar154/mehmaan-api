@@ -24,6 +24,7 @@ import {
   UserRepository,
 } from '../prisma/mongo/repositories/organization.repository';
 import { HotelSecretService } from './hotel-secret.service';
+import { industryOf } from './industry';
 
 type PublicHotel = ReturnType<typeof toPublicHotel>;
 
@@ -32,6 +33,7 @@ export function toPublicHotel(hotel: Hotel) {
     id: hotel.id,
     slug: hotel.slug,
     name: hotel.name,
+    industry: industryOf(hotel),
     timezone: hotel.timezone,
     status: hotel.status,
     address: hotel.address,

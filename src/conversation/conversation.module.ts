@@ -5,6 +5,7 @@ import { ContentModule } from '../content/content.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { LlmModule } from '../llm/llm.module';
 import { ReplyJudgeService } from '../agent/reply-judge.service';
+import { RetailTurnService } from '../retail/retail-turn.service';
 import { StaffCorrectionService } from './staff-correction.service';
 import { ConversationTurnService } from './turn.service';
 
@@ -17,6 +18,7 @@ import { ConversationTurnService } from './turn.service';
   imports: [LlmModule, KnowledgeModule, BookingModule, ContentModule],
   providers: [
     ConversationTurnService,
+    RetailTurnService,
     OrchestratorService,
     ReplyJudgeService,
     StaffCorrectionService,

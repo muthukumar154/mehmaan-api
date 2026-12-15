@@ -2,6 +2,7 @@ import { Controller, Get } from '@nestjs/common';
 import { CurrentActor, CurrentUser } from './current-user.decorator';
 import type { Actor } from './policy';
 import type { AuthenticatedUser } from './request-context';
+import { industryOf, type Industry } from '../hotels/industry';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 
 interface MeHotel {
@@ -9,6 +10,8 @@ interface MeHotel {
   slug: string;
   name: string;
   status: string;
+  /** Which product the business runs; each web app shows only its own. */
+  industry: Industry;
   role: string | null;
   /** The hotel takes bookings through our own engine (provider "direct"). */
   bookingEngine: boolean;
@@ -35,6 +38,7 @@ export class MeController {
         slug: hotel.slug,
         name: hotel.name,
         status: hotel.status,
+        industry: industryOf(hotel),
         role: roleByHotel.get(hotel.id) ?? (actor.platformAdmin ? 'platform_admin' : null),
         bookingEngine: hotel.provider.type === 'direct',
       })),

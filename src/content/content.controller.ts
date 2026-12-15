@@ -16,7 +16,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import type { Hotel, Prisma } from '../generated/prisma-mongo';
 import { CurrentActor, CurrentHotel } from '../auth/current-user.decorator';
-import { HotelScoped, RequirePermission } from '../auth/decorators';
+import { ForIndustry, HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { ZodPipe } from '../common/zod.pipe';
 import { ContentRepository } from '../prisma/mongo/repositories/content.repository';
@@ -90,6 +90,7 @@ const previewSchema = z.object({ message: z.string().trim().min(1).max(300) }).s
 @Controller('api/admin/hotels/:slug/content')
 @RequirePermission('platform:manage')
 @HotelScoped()
+@ForIndustry('hotel')
 export class ContentController {
   constructor(
     private readonly content: ContentService,

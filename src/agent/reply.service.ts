@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
+import { industryOf } from '../hotels/industry';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
@@ -81,6 +82,9 @@ export class ReplyService {
     const started = performance.now();
     const hotel = await this.hotels.findBySlug(input.hotelSlug);
     if (!hotel || hotel.status !== 'active') throw new NotFoundException('Hotel not found.');
+    if (input.form && industryOf(hotel) !== 'hotel') {
+      throw new NotFoundException('This business does not take room bookings.');
+    }
     const dateProblem = input.form ? checkFormDates(input.form, todayIn(hotel.timezone)) : null;
     if (dateProblem) throw new BadRequestException(dateProblem);
 

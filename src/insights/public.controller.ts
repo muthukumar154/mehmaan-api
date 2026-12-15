@@ -16,6 +16,7 @@ import { todayIn } from '../booking/stay';
 import { ContentService } from '../content/content.service';
 import { Public } from '../auth/decorators';
 import { ChatRateLimitGuard } from '../agent/chat-rate-limit.guard';
+import { industryOf } from '../hotels/industry';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { DemoRequestRepository } from '../prisma/mongo/repositories/ops.repository';
 
@@ -51,6 +52,7 @@ export class PublicController {
       hotel: {
         slug: hotel.slug,
         name: hotel.name,
+        industry: industryOf(hotel),
         agentName: hotel.persona.agentName,
         greeting: hotel.persona.greeting,
         // The welcome photo, video or PDF, shown with the greeting.
@@ -67,7 +69,10 @@ export class PublicController {
             : null,
         // Book a room + catalogue categories, shown as chips under the greeting.
         welcomeOptions: hotel.persona.welcomeEnabled
-          ? welcomeOptions((await this.content?.welcomeCategories(hotel.id).catch(() => [])) ?? [])
+          ? welcomeOptions(
+              (await this.content?.welcomeCategories(hotel.id).catch(() => [])) ?? [],
+              industryOf(hotel),
+            )
           : null,
         city: hotel.address?.city ?? null,
         // Public contact, offered when the bot hands a website chat to staff.

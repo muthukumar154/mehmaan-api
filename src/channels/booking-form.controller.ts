@@ -19,6 +19,7 @@ import type { BookingForm } from '../booking/booking-form';
 import { BookingLinkService } from '../booking/booking-link.service';
 import { todayIn } from '../booking/stay';
 import { ZodPipe } from '../common/zod.pipe';
+import { industryOf } from '../hotels/industry';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { ChannelInboundService } from './inbound.service';
 
@@ -100,7 +101,9 @@ export class BookingFormController {
       throw new GoneException({ message: 'This booking link has expired.', code: 'expired' });
     }
     const hotel = await this.hotels.findById(resolved.link.hotelId);
-    if (!hotel || hotel.status !== 'active') throw new NotFoundException('Hotel not found.');
+    if (!hotel || hotel.status !== 'active' || industryOf(hotel) !== 'hotel') {
+      throw new NotFoundException('Hotel not found.');
+    }
     return { link: resolved.link, hotel };
   }
 }

@@ -4,6 +4,7 @@ import type { Conversation, ConversationContact, Hotel } from '../generated/pris
 import { StaffCorrectionService } from '../conversation/staff-correction.service';
 import { ConversationTurnService } from '../conversation/turn.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
+import { industryOf } from '../hotels/industry';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { LeadRepository } from '../prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
@@ -198,7 +199,11 @@ export class ChannelInboundService {
     if (welcomed && greeting) return;
 
     // "Book a room" opens the booking form straight away: no model call.
-    if (enrichment.choice?.value === BOOK_A_ROOM.value && (await this.offerBookingForm(reply))) {
+    if (
+      industryOf(hotel) === 'hotel' &&
+      enrichment.choice?.value === BOOK_A_ROOM.value &&
+      (await this.offerBookingForm(reply))
+    ) {
       return;
     }
 
@@ -264,6 +269,7 @@ export class ChannelInboundService {
     if (!conversation) throw new PermanentJobError('conversation_missing');
     const hotel = await this.hotels.findById(conversation.hotelId);
     if (!hotel || hotel.status !== 'active') throw new PermanentJobError('hotel_inactive');
+    if (industryOf(hotel) !== 'hotel') throw new PermanentJobError('booking_not_supported');
 
     const providerMessageId = `form:${input.submissionKey}`;
     if (await this.messages.findByProviderMessageId(providerMessageId)) return done;

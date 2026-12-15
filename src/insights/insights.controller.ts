@@ -13,7 +13,7 @@ import {
 import { z } from 'zod';
 import type { Hotel, Inquiry, KnowledgeGap, Lead } from '../generated/prisma-mongo';
 import { CurrentActor, CurrentHotel } from '../auth/current-user.decorator';
-import { HotelScoped, RequirePermission } from '../auth/decorators';
+import { ForIndustry, HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { IngestionService } from '../knowledge/ingestion.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
@@ -116,6 +116,7 @@ export class InsightsController {
   @Get('inquiries')
   @RequirePermission('inquiry:read')
   @HotelScoped()
+  @ForIndustry('hotel')
   async listInquiries(@CurrentHotel() hotel: Hotel, @Query() query: Record<string, unknown>) {
     const parsed = inquiriesQuerySchema.safeParse(query);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message);
@@ -132,6 +133,7 @@ export class InsightsController {
   @Patch('inquiries/:id')
   @RequirePermission('inquiry:manage')
   @HotelScoped()
+  @ForIndustry('hotel')
   async updateInquiry(
     @CurrentHotel() hotel: Hotel,
     @CurrentActor() actor: Actor,
