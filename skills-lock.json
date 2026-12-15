@@ -1,0 +1,12 @@
+{
+  "skills": {
+    "langfuse": {
+      "commit": "9f3c7c0b15ca996632023d29ac45fc07f52edb98",
+      "computedHash": "f1ed639de9e27a844e64c892b01f23db3c1704efb53fa7ca24151232bf33f756",
+      "skillPath": "skills/langfuse/SKILL.md",
+      "source": "langfuse/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
