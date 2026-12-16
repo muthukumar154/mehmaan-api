@@ -1,0 +1,274 @@
+import { phrase } from './product-match';
+import { codeKeyOf, isAvailable } from './products/product-types';
+import { readAttributes, type CatalogueProduct } from './products/products.service';
+import { inColour } from './replies';
+import { isKnownWord, isProductNoun, understand } from './understand';
+
+/**
+ * "Show me red kurtis", "cotton shirt under 1000": finding the products a
+ * customer describes without naming one. Only the shop's own words are
+ * searched, and only products in stock are offered. Pure.
+ */
+export interface Found {
+  /** Best first. */
+  items: CatalogueProduct[];
+  /** False when nothing is like that and these are only close. */
+  exact: boolean;
+  colour: string | null;
+  size: string | null;
+}
+
+/** Other names for the same thing, after `root`. */
+const SAME: Record<string, string> = {
+  sari: 'saree',
+  lehnga: 'lehenga',
+  vesti: 'veshti',
+  dhoti: 'veshti',
+  mundu: 'veshti',
+  jewelry: 'jewellery',
+  jhumka: 'earring',
+  valayal: 'bangle',
+  kolusu: 'anklet',
+  pajama: 'pyjama',
+  nightdress: 'nighty',
+  nightie: 'nighty',
+  chappal: 'slipper',
+};
+
+/** Who it is for: a group of types, or one type. */
+const WEARERS: Record<string, string> = {
+  men: 'Men',
+  mens: 'Men',
+  gents: 'Men',
+  women: 'Women',
+  womens: 'Women',
+  ladies: 'Women',
+  kids: 'Kids',
+  children: 'Kids',
+  girls: 'girls',
+  boys: 'boys',
+};
+
+/** In product details, but they describe nothing a customer searches for. */
+const EMPTY = new Set('all over out two three six included not only with and length'.split(' '));
+
+/** Always plural, so "jeans price?" may still be about one pair. */
+const PAIRED = new Set(
+  'jean legging pant trouser palazzo churidar heel shoe sandal slipper jutti earring jhumka bangle'.split(
+    ' ',
+  ),
+);
+/** Said of any garment: "dress evlo?" can be about the kurti just shown. */
+const LOOSE = new Set(['dress', 'top', 'suit']);
+
+/** Kept under "Bag", but shown after the real bags when a bag is asked for. */
+const HARDLY = new Set(['wallet']);
+
+const THIS_ONE = / (this|it|its|these|same|idhu|ithu|idhula|yeh|ye|iska|iski|iske|isme) /;
+const OTHERS =
+  / (other|others|another|more|different|similar|vera|show|dikhao|dikhaiye|kaattunga|kattunga|kaatunga) /;
+const PICTURE = / (photo|photos|pic|pics|picture|pictures|image|images) /;
+
+const normal = (text: string) =>
+  phrase(text)
+    .replace(/ t shirt/g, ' tshirt')
+    .replace(/ co ord/g, ' coord');
+
+const wordsOf = (text: string) => normal(text).trim().split(' ').filter(Boolean);
+
+function root(word: string): string {
+  const one = word.endsWith('sses')
+    ? word.slice(0, -2)
+    : word.length > 3 && !word.endsWith('ss')
+      ? word.replace(/s$/, '')
+      : word;
+  return SAME[one] ?? one;
+}
+
+const roots = (text: string) => new Set(wordsOf(text).map(root));
+
+interface Entry {
+  product: CatalogueProduct;
+  /** What it is: its name, and the item or style the owner picked. */
+  is: Set<string>;
+  label: Set<string>;
+  /** Every word the owner wrote about it. */
+  all: Set<string>;
+  /** In its type only because there is no better one: a wallet among bags. */
+  hardly: boolean;
+}
+
+function entryOf(product: CatalogueProduct): Entry {
+  const details = readAttributes(product.attributes);
+  // "Kurta Set with Dupatta" is a kurta set.
+  const name = normal(product.name).split(' with ')[0];
+  const is = roots([name, details.item, details.style].filter(Boolean).join(' '));
+  const label = roots(product.typeInfo.label);
+  // "Blue Anarkali" of type "Kurti or kurta set" is a kurti too, but an
+  // "Evening Gown" of type "Lehenga or gown" is no lehenga.
+  const [kind = '', ...rest] = label;
+  // A type with a one-word name is that thing whatever the item: a tote is a bag.
+  const onlyKind = !rest.length;
+  const otherKind = details.item || rest.some((word) => isProductNoun(word) && is.has(word));
+  if (onlyKind || !otherKind) is.add(kind);
+  const all = roots([product.name, ...Object.values(details)].join(' '));
+  return {
+    product,
+    is,
+    label,
+    all: new Set([...all, ...is, ...label]),
+    hardly: [...is].some((word) => HARDLY.has(word)),
+  };
+}
+
+const price = (product: CatalogueProduct) => product.offerPrice ?? product.price;
+
+const hasColours = (product: CatalogueProduct) =>
+  product.variants.some((variant) => variant.colour);
+
+/** One colour and size that can be bought, not a colour here and a size there. */
+function hasVariant(product: CatalogueProduct, colour: string | null, size: string | null) {
+  // Without colours of its own, only the name can tell.
+  if (colour && !hasColours(product)) {
+    if (!phrase(product.name).includes(phrase(colour))) return false;
+    colour = null;
+  }
+  return inColour(product.variants, colour).some(
+    (variant) =>
+      isAvailable(variant) && (!size || variant.size.toLowerCase() === size.toLowerCase()),
+  );
+}
+
+/**
+ * Null when the message describes no product this shop has in stock, or when
+ * it is about `current`, the product being discussed.
+ */
+export function browse(
+  text: string,
+  catalogue: CatalogueProduct[],
+  current: CatalogueProduct | null,
+): Found | null {
+  const said = normal(text);
+  const tokens = wordsOf(text);
+  const entries = catalogue.map(entryOf);
+
+  // "Sneakers" is in no word list, but the shop has "White Casual Sneakers".
+  const ends = new Set(
+    catalogue.map(({ name }) => root(wordsOf(normal(name).split(' with ')[0]).at(-1) ?? '')),
+  );
+  const own = new Set(
+    catalogue
+      .filter(({ typeInfo }) => typeInfo.custom)
+      .flatMap(({ typeInfo }) => [...roots(typeInfo.label)]),
+  );
+  const nounWords = tokens.filter(
+    (word) =>
+      isProductNoun(word) ||
+      (!isKnownWord(word) && word.length > 2 && (ends.has(root(word)) || own.has(root(word)))),
+  );
+  const nouns = [...new Set(nounWords.map(root))];
+  if (!nouns.length) return null;
+
+  const named = entries.filter(({ is }) => nouns.some((noun) => is.has(noun)));
+  const full = named.filter(({ all }) => nouns.every((noun) => all.has(noun)));
+  const kind = [
+    full,
+    named,
+    entries.filter(({ label }) => nouns.some((noun) => label.has(noun))),
+  ].find((list) => list.length);
+  if (!kind) return null;
+
+  const wearer = tokens.map((word) => WEARERS[word]).find(Boolean);
+  const candidates = kind
+    .filter(
+      ({ product: { typeInfo } }) => !wearer || typeInfo.group === wearer || typeInfo.id === wearer,
+    )
+    .filter(({ product }) => product.variants.some(isAvailable));
+  if (!candidates.length) return null;
+
+  const variants = candidates.flatMap(({ product }) => product.variants);
+  const asked = understand(
+    text,
+    [...new Set(variants.map((variant) => variant.size))],
+    [],
+    [...new Set(variants.map((variant) => variant.colour))],
+  );
+  const { colour, size, budget } = asked;
+
+  const vocabulary = new Set(entries.flatMap(({ all }) => [...all]));
+  const described = (word: string) =>
+    word.length > 2 && !EMPTY.has(word) && vocabulary.has(root(word));
+  const extra = asked.unknown.filter((word) => !nouns.includes(root(word)) && !WEARERS[word]);
+
+  if (current) {
+    if (THIS_ONE.test(said)) return null;
+    const plural = nounWords.some(
+      (word) => word.endsWith('s') && root(word) !== word && !PAIRED.has(root(word)),
+    );
+    const others = plural || (OTHERS.test(said) && !PICTURE.test(said));
+    const anotherKind =
+      !kind.some(({ product }) => product.id === current.id) &&
+      !nouns.some((noun) => LOOSE.has(noun)) &&
+      extra.every(described);
+    // "Silk saree under 5000" while an organza saree is open looks for others;
+    // "saree price?" and "saree silk ah?" are about the open one.
+    const open = kind.find(({ product }) => product.id === current.id);
+    const notThisOne =
+      open !== undefined &&
+      ((colour !== null && hasColours(current) && !inColour(current.variants, colour).length) ||
+        tokens.some(
+          (word, index) =>
+            nounWords.includes(tokens[index + 1]) &&
+            extra.includes(word) &&
+            described(word) &&
+            !open.all.has(root(word)),
+        ));
+    if (!others && !anotherKind && !notThisOne && budget === null) return null;
+  }
+
+  const wishes: Array<(entry: Entry) => boolean> = extra.filter(described).map(
+    (word) =>
+      ({ all }) =>
+        all.has(root(word)),
+  );
+  if (colour || size) wishes.push(({ product }) => hasVariant(product, colour, size));
+  if (budget !== null) wishes.push(({ product }) => price(product) <= budget * 100);
+
+  const ranked = candidates
+    .map((entry) => ({
+      entry,
+      met: wishes.filter((wish) => wish(entry)).length,
+      // A saree before a "Half Saree Set", a kurti before a girl's kurti.
+      main: nouns.some((noun) => entry.label.has(noun)) && !entry.hardly ? 1 : 0,
+    }))
+    .sort((a, b) => b.met - a.met || b.main - a.main);
+  const exact = ranked.filter(({ met }) => met === wishes.length);
+  // The shop never wrote some colours down, so "we have none" may be untrue.
+  if (!exact.length && colour && candidates.some(({ product }) => !hasColours(product))) {
+    return null;
+  }
+  return {
+    items: (exact.length ? exact : ranked).map(({ entry }) => entry.product),
+    exact: exact.length > 0,
+    colour,
+    size,
+  };
+}
+
+/** "KUR-999" in a shop whose codes start with KUR but has no such product. */
+export function unknownCode(text: string, catalogue: CatalogueProduct[]): string | null {
+  const prefixes = new Set(
+    catalogue.map(({ codeKey }) => /^[A-Z]{2,}(?=\d)/.exec(codeKey)?.[0]).filter(Boolean),
+  );
+  for (const [code, letters, gap] of text.matchAll(
+    /(?<![\p{L}\p{N}])([a-z]{2,})([\s\-_/.]{0,2})\d{2,6}(?![\p{L}\p{N}])/giu,
+  )) {
+    if (!prefixes.has(letters.toUpperCase())) continue;
+    // "bag 500" is a bag for 500.
+    if (/\s/.test(gap) && isProductNoun(letters.toLowerCase())) continue;
+    const key = codeKeyOf(code);
+    if (catalogue.some((product) => product.codeKey === key)) continue;
+    return `${letters.toUpperCase()}-${key.slice(letters.length)}`;
+  }
+  return null;
+}

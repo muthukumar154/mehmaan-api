@@ -7,6 +7,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import type {
   Hotel,
+  PhotoColour,
   Product,
   ProductVariant,
   SizeChartRow,
@@ -32,6 +33,7 @@ import {
   type CustomType,
   type ShopType,
 } from './product-types';
+import { photoChoices } from '../product-photo';
 
 export const PRODUCT_LIMITS = {
   products: 2_000,
@@ -62,6 +64,8 @@ export interface ProductInput {
   price: number;
   offerPrice: number | null;
   photoFileIds: string[];
+  /** Which colour a photo shows. Photos may be left out. */
+  photoColours: PhotoColour[];
   attributes: Record<string, string>;
   sizeChart: SizeChartRow[];
   active: boolean;
@@ -159,7 +163,11 @@ export class ProductsService {
     checkPrices(input.price, input.offerPrice);
     await this.checkPhotos(shop.id, input.photoFileIds);
     const type = offeredType(await this.types(shop.id), input.type);
-    const data = { ...rest, attributes: cleanAttributes(type, input.attributes) };
+    const data = {
+      ...rest,
+      photoColours: cleanPhotoColours(input.photoFileIds, input.photoColours),
+      attributes: cleanAttributes(type, input.attributes),
+    };
 
     const product = code?.trim()
       ? await this.createWithCode(shop.id, data, code.trim())
@@ -195,6 +203,12 @@ export class ProductsService {
     const cleaned = variants ? cleanVariants(variants) : null;
 
     const data: Partial<ProductData> = { ...rest };
+    if (patch.photoColours) {
+      data.photoColours = cleanPhotoColours(
+        patch.photoFileIds ?? current.photoFileIds,
+        patch.photoColours,
+      );
+    }
     if (attributes || patch.type) {
       const types = await this.types(shop.id);
       // A product may keep a type that was switched off, not move to one.
@@ -327,13 +341,20 @@ export class ProductsService {
     return charts.find((chart) => chart.type === product.type)?.rows ?? [];
   }
 
-  /** First photo of each product, by product id. */
-  async photoUrls(shopId: string, products: Product[]): Promise<Map<string, string>> {
+  /** One photo of each product, by product id: in this colour when there is one. */
+  async photoUrls(
+    shopId: string,
+    products: ShopProduct[],
+    colour: string | null = null,
+  ): Promise<Map<string, { url: string; otherColour: boolean }>> {
     const photos = await this.photos(shopId, products);
     return new Map(
-      products.flatMap((product): Array<[string, string]> => {
-        const first = product.photoFileIds.map((id) => photos.get(id)).find(Boolean);
-        return first ? [[product.id, this.config.mediaUrl(first.id, first.originalName)]] : [];
+      products.flatMap((product) => {
+        const choice = photoChoices(product, colour).find(({ fileId }) => photos.has(fileId));
+        const file = choice && photos.get(choice.fileId);
+        if (!choice || !file) return [];
+        const url = this.config.mediaUrl(file.id, file.originalName);
+        return [[product.id, { url, otherColour: choice.otherColour }] as const];
       }),
     );
   }
@@ -373,7 +394,9 @@ export class ProductsService {
       active: product.active,
       photos: product.photoFileIds.flatMap((id) => {
         const file = photos.get(id);
-        return file ? [{ fileId: id, url: this.config.mediaUrl(id, file.originalName) }] : [];
+        if (!file) return [];
+        const colour = product.photoColours.find((mark) => mark.fileId === id)?.colour ?? null;
+        return [{ fileId: id, url: this.config.mediaUrl(id, file.originalName), colour }];
       }),
       variants: product.variants.map(({ id, colour, size, inStock, count }) => ({
         id,
@@ -524,6 +547,17 @@ function cleanVariants(variants: VariantInput[]): VariantInput[] {
     throw new BadRequestException('Give every size a colour, or none of them.');
   }
   return cleaned;
+}
+
+/** One colour for each photo, and only for photos the product has. */
+function cleanPhotoColours(photoIds: string[], marks: PhotoColour[]): PhotoColour[] {
+  return photoIds.flatMap((fileId) => {
+    const colour = marks
+      .find((mark) => mark.fileId === fileId)
+      ?.colour.trim()
+      .replace(/\s+/g, ' ');
+    return colour ? [{ fileId, colour }] : [];
+  });
 }
 
 function checkPrices(price: number, offerPrice: number | null): void {

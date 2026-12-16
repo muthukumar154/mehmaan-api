@@ -25,6 +25,8 @@ export interface Understood {
   /** "ok", "thanks", "I'll think about it": nothing to answer. */
   closing: boolean;
   bargaining: boolean;
+  /** The most they want to pay, in rupees. */
+  budget: number | null;
   /** Shipping, COD, exchange, address…: the shop's own information. */
   policy: boolean;
   price: boolean;
@@ -110,6 +112,16 @@ const KNOWN = new Set([
 ]);
 const PRODUCT_WORD_SET = words(PRODUCT_WORDS.replace(/\b(sets?|pieces?)\b/g, ''));
 
+/** Words that say nothing about which kind of product is meant. */
+const ANY_PRODUCT = words(
+  'set sets piece pieces item items product products model design designs collection',
+);
+
+/** "kurti", "shoes": names a kind of product. */
+export const isProductNoun = (word: string) => PRODUCT_WORD_SET.has(word) && !ANY_PRODUCT.has(word);
+
+export const isKnownWord = (word: string) => KNOWN.has(word);
+
 const BULK_FROM = 5;
 
 const RULES = {
@@ -130,7 +142,7 @@ const BARGAIN =
   /\b(discount|discounts|bargain|negotiable|negotiate|costly|expensive|mehnga|mehenga|mahanga|kammi|korach\w*|koracha|kuraichi\w*|kurainga|kuraiyum\w*|concession|offer|offers)\b|\b(best|final|last|lowest|fixed) (price|rate)\b|\b(reduce|lower|less) (the |your |it|price|rate|pann\w*|kar\w*)\b|\b(price|rate) (less|kam|reduce|jyada|zyada|jaasti|adhigam)\b|\b(thoda|kuch) (kam|less)\b|\bkam (karo|kar|kijiye|karna|karke|karenge|kardo|hoga)\b|\bjaasti\b|\btoo (much|high|costly)\b/;
 /** "1500 se kam", "less than 1500", "1500 kulla": a budget, not bargaining. */
 const BUDGET =
-  /\b(under|below|within|less than|upto|up to|around) (rs |inr )?\d{3,}|\d{3,} (rs |rupees )?(se kam|ke andar|ke under|kulla|ulla|tak|range|budget)\b/;
+  /\b(?:under|below|within|less than|upto|up to|around) (?:rs |inr )?(\d{3,})|(\d{3,}) (?:rs |rupees )?(?:se kam|ke andar|ke under|kulla|ulla|tak|range|budget)\b/;
 
 const POLICY =
   /\b(cod|cash on delivery|shipping|ship|delivery|deliver|delivered|courier|exchange|return|returns|refund|policy|policies|address|location|located|map|timing|timings|open|close|closed|sunday|holiday|warranty|guarantee|gst|bill|invoice|upi|gpay|phonepe|paytm|card|emi|payment|pay|advance|trust|genuine|review|reviews|branch|branches|contact|phone|number|whatsapp|wash|washing|iron|pincode|pin code|international|abroad|gift|packing|alteration|alter|stitching|badal\w*)\b|\b(size|colour|color) change\b|\bchange (pann\w*|kar\w*)\b|\b(shop|store|kadai|dukan) (kahan|kaha|enga|where|address|timing)\b|\bwhere is (your|the) (shop|store)\b|\b(kitne|kitna|evlo|how many|how long) (din|days|day|naal|time)\b/;
@@ -154,15 +166,21 @@ const SIZE_WORDS: Array<[RegExp, string]> = [
 /**
  * `knownSizes`: sizes the product really has, so its own names are found too.
  * `ownTypes`: names of the shop's own product types ("Belt").
+ * `knownColours`: the product's colours, so "White and Green" is not "white".
  */
 export function understand(
   text: string,
   knownSizes: string[] = [],
   ownTypes: string[] = [],
+  knownColours: string[] = [],
 ): Understood {
-  const said = phrase(text).replace(/ i (ll|ve|m) /g, ' i$1 ');
+  // "1,500" is one number.
+  const said = phrase(text.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')).replace(
+    / i (ll|ve|m) /g,
+    ' i$1 ',
+  );
   const tokens = said.trim().split(' ').filter(Boolean);
-  const budget = BUDGET.test(said);
+  const budget = BUDGET.exec(said);
   const policy = POLICY.test(said);
   const measurement = readMeasurement(said);
   const age = measurement ? null : readAge(said, knownSizes);
@@ -173,7 +191,8 @@ export function understand(
       .filter((word) => word.length > 2 && !KNOWN.has(word))
       .map(singular),
   );
-  const colourWord = tokens.find((token) => Object.hasOwn(COLOURS, token));
+  const colour = readColour(said, tokens, knownColours);
+  const colourWords = new Set(colour ? phrase(colour).trim().split(' ') : []);
   const pieces = said.match(
     / (\d{1,4}) (pieces?|pcs|pairs?|sarees?|saris?|kurtis?|kurtas?|dress(?:es)?|lehengas?|sets?|tops?|shirts?|gowns?) /,
   );
@@ -190,6 +209,7 @@ export function understand(
     greeting: isGreeting(text) || GREETING.test(said),
     closing: CLOSING.test(said),
     bargaining: !budget && BARGAIN.test(said),
+    budget: budget ? Number(budget[1] ?? budget[2]) : null,
     policy,
     price:
       !policy &&
@@ -205,7 +225,7 @@ export function understand(
     colours: /\b(colour|colours|color|colors|colur|rang)\b/.test(said),
     photos: /\b(photo|photos|pic|pics|picture|pictures|image|images|dikhao|show)\b/.test(said),
     size,
-    colour: colourWord ? COLOURS[colourWord] : null,
+    colour,
     measurement,
     productWord: tokens.some(
       (token) => PRODUCT_WORD_SET.has(token) || typeWords.has(singular(token)),
@@ -213,11 +233,26 @@ export function understand(
     unknown: tokens.filter(
       (token) =>
         !KNOWN.has(token) &&
+        !colourWords.has(token) &&
         !typeWords.has(singular(token)) &&
         !/^\d+$/.test(token) &&
         !(size && normaliseSize(token).toLowerCase() === size.toLowerCase()),
     ),
   };
+}
+
+/** The product's own colour names first: "Navy Blue", "White and Green", "Burgundy". */
+function readColour(said: string, tokens: string[], known: string[]): string | null {
+  const own = known
+    .filter((colour) => colour.includes(' ') && said.includes(phrase(colour)))
+    .sort((a, b) => b.length - a.length)[0];
+  if (own) return own;
+  for (const token of tokens) {
+    if (Object.hasOwn(COLOURS, token)) return COLOURS[token];
+    const single = known.find((colour) => colour.toLowerCase() === token);
+    if (single) return single;
+  }
+  return null;
 }
 
 const singular = (word: string) => (word.length > 3 ? word.replace(/s$/, '') : word);

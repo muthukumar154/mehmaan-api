@@ -907,6 +907,12 @@ type SizeChartRow {
   hipMax   Float?
 }
 
+/// Which of the product's colours a photo shows.
+type PhotoColour {
+  fileId String
+  colour String
+}
+
 model Product {
   id           String         @id @map("_id")
   hotelId      String
@@ -924,6 +930,8 @@ model Product {
   offerPrice   Int?
   /// StoredFile ids, in display order.
   photoFileIds String[]
+  /// Only for photos the owner marked.
+  photoColours PhotoColour[]
   /// Details for this type, keyed as in product-types.ts.
   attributes   Json?
   /// Replaces the shop's chart for this type when it has rows.

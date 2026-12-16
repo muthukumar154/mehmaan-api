@@ -14,6 +14,7 @@ import {
 } from '../../../src/retail/products/products.service';
 
 export const PHOTO = 'a'.repeat(32);
+export const PHOTO_2 = 'c'.repeat(32);
 
 export function sizeRow(size: string, bustMin: number, bustMax: number): SizeChartRow {
   return { size, bustMin, bustMax, waistMin: null, waistMax: null, hipMin: null, hipMax: null };
@@ -27,6 +28,7 @@ export function productInput(overrides: Partial<ProductInput> = {}): ProductInpu
     price: 145_000,
     offerPrice: null,
     photoFileIds: [],
+    photoColours: [],
     attributes: {},
     sizeChart: [],
     active: true,
@@ -168,7 +170,7 @@ export function fakeCatalogue() {
     listFiles: (_hotelId: string, ids: string[]) =>
       Promise.resolve(
         ids
-          .filter((id) => id === PHOTO)
+          .filter((id) => id === PHOTO || id === PHOTO_2)
           .map((id) => ({ id, kind: 'image', originalName: 'photo.jpg' })),
       ),
     markLinked: (ids: string[]) => {

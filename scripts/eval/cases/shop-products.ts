@@ -33,6 +33,7 @@ const input = (overrides: Partial<ProductInput> = {}): ProductInput => ({
   price: 145_000,
   offerPrice: 129_900,
   photoFileIds: [],
+  photoColours: [],
   attributes: {},
   sizeChart: [],
   active: true,

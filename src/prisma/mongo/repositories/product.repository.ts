@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   Prisma,
   type CustomProductType,
+  type PhotoColour,
   type Product,
   type ProductVariant,
   type ShopProductTypes,
@@ -22,6 +23,7 @@ export interface ProductData {
   price: number;
   offerPrice: number | null;
   photoFileIds: string[];
+  photoColours: PhotoColour[];
   attributes: Record<string, string>;
   sizeChart: SizeChartRow[];
   active: boolean;

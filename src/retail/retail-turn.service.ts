@@ -11,6 +11,7 @@ import { completeStructured } from '../llm/structured';
 import { observe } from '../observability/tracing';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
+import { browse, unknownCode, type Found } from './browse';
 import { replyLanguage, type Lang } from './language';
 import { matchProducts } from './product-match';
 import { productChoiceId } from './product-choice';
@@ -38,6 +39,7 @@ import { understand, type HandoffReason, type Understood } from './understand';
 /** How long "XL iruka?" still refers to the product discussed before it. */
 const CONTEXT_MS = 24 * 60 * 60 * 1_000;
 const MAX_SIMILAR = 3;
+const MAX_FOUND = 5;
 const HISTORY_TURNS = 6;
 
 /** Why a chat went to the owner, beyond what the customer's words say. */
@@ -194,13 +196,15 @@ export class RetailTurnService {
 
     const match = matchProducts(input.text, catalogue);
     const named = match.products.length === 1 ? match.products[0] : null;
-    // A photo or post may show another product than the one discussed before.
-    const carried = match.products.length || input.attachment ? null : memory.product;
+    const wrongCode = match.products.length ? null : unknownCode(input.text, catalogue);
+    // A photo, a post or another code is not the product discussed before.
+    const carried = match.products.length || input.attachment || wrongCode ? null : memory.product;
     const product = named ?? carried;
     const asked = understand(
       named || match.products.length ? match.rest : input.text,
       product?.variants.map((variant) => variant.size),
       catalogue.filter((item) => item.typeInfo.custom).map((item) => item.typeInfo.label),
+      product?.variants.map((variant) => variant.colour),
     );
 
     // 1. Things only a person can settle.
@@ -219,7 +223,20 @@ export class RetailTurnService {
     if (asked.greeting) return { reply: t.welcome(shop.name), intent: 'smalltalk' };
     if (asked.closing && !input.attachment) return { reply: t.closing(), intent: 'smalltalk' };
 
-    // 3. A known product.
+    // 3. A code the shop does not have, or products described in words.
+    if (wrongCode && !asked.policy) {
+      return {
+        reply: t.unknownCode(wrongCode),
+        intent: 'other',
+        memory: { productId: null, productAt: null, askedProductAt: new Date() },
+      };
+    }
+    if (!match.products.length && !asked.policy && !input.attachment) {
+      const found = browse(input.text, catalogue, carried);
+      if (found) return this.found(shop, found, lang);
+    }
+
+    // 4. A known product.
     if (match.products.length > 1) {
       const shown = match.products.slice(0, MAX_SIMILAR);
       return {
@@ -240,7 +257,7 @@ export class RetailTurnService {
       if (answer) return { ...answer, memory: aboutProduct(product) };
     }
 
-    // 4. A product question, but which product? Asked once, never guessed.
+    // 5. A product question, but which product? Asked once, never guessed.
     if (
       !product &&
       !asked.policy &&
@@ -254,9 +271,29 @@ export class RetailTurnService {
       };
     }
 
-    // 5. The shop's own information.
+    // 6. The shop's own information.
     const answer = await this.fromShopInfo(input, product, history, lang);
     return named ? { ...answer, memory: aboutProduct(named) } : answer;
+  }
+
+  /** Products that fit a description; a single one is shown in full. */
+  private async found(shop: Hotel, found: Found, lang: Lang): Promise<Answer> {
+    const t = say(lang);
+    const { items, exact, colour, size } = found;
+    if (exact && items.length === 1) {
+      const [product] = items;
+      const answer = colour || size ? stockLine(product, { colour, size }, lang) : '';
+      return {
+        ...(await this.card(shop, product, answer, lang, colour)),
+        memory: aboutProduct(product),
+      };
+    }
+    const shown = items.slice(0, exact ? MAX_FOUND : MAX_SIMILAR);
+    const opener = exact ? t.found(shown.length, items.length) : t.noMatch();
+    return {
+      ...(await this.list(shop, opener, shown, lang, exact ? colour : null)),
+      memory: { productId: null, productAt: null, askedProductAt: null },
+    };
   }
 
   /** Null when the question is not about price, size, colour or stock. */
@@ -303,7 +340,7 @@ export class RetailTurnService {
 
     const onlyNamed = named && !lines.length && !asked.price;
     if (firstMention || asked.photos || onlyNamed) {
-      return this.card(shop, product, lines.join('\n'), lang);
+      return this.card(shop, product, lines.join('\n'), lang, asked.colour);
     }
     if (asked.price) lines.unshift(priceLine(product, lang));
     return { reply: lines.join('\n'), intent: asked.price ? 'rates' : 'other' };
@@ -315,9 +352,15 @@ export class RetailTurnService {
     product: CatalogueProduct,
     answer: string,
     lang: Lang,
+    colour: string | null = null,
   ): Promise<Answer> {
     const t = say(lang);
-    const reply = [answer, cardText(product, lang)].filter(Boolean).join('\n\n');
+    const photo = (await this.products.photoUrls(shop.id, [product], colour)).get(product.id);
+    const imageUrl = photo?.url ?? null;
+    const note = photo?.otherColour ? t.otherPhoto() : '';
+    const reply = [[answer, note].filter(Boolean).join(' '), cardText(product, lang)]
+      .filter(Boolean)
+      .join('\n\n');
     const buttons = [
       {
         id: productChoiceId('sizes', product.code),
@@ -330,7 +373,6 @@ export class RetailTurnService {
         value: 'Talk to shop',
       },
     ];
-    const imageUrl = (await this.products.photoUrls(shop.id, [product])).get(product.id) ?? null;
     return {
       reply,
       intent: 'rates',
@@ -379,24 +421,37 @@ export class RetailTurnService {
       .slice(0, MAX_SIMILAR);
     if (!similar.length) return { reply: t.soldOut(title(product)), intent: 'other' };
 
-    const opener = `${t.soldOut(title(product))} ${t.similar()}`;
-    const photos = await this.products.photoUrls(shop.id, similar);
+    return this.list(shop, `${t.soldOut(title(product))} ${t.similar()}`, similar, lang);
+  }
+
+  /** Several products to choose from: cards, or lines of text without photos. */
+  private async list(
+    shop: Hotel,
+    opener: string,
+    items: CatalogueProduct[],
+    lang: Lang,
+    colour: string | null = null,
+  ): Promise<Answer> {
+    const photos = await this.products.photoUrls(shop.id, items, colour);
+    const differs = [...photos.values()].some((photo) => photo.otherColour);
+    const intro = differs ? `${opener}\n${say(lang).otherPhotos()}` : opener;
+    const { type, typeInfo } = items[0];
     return {
-      reply: `${opener}\n${similar.map((item) => `• ${item.name} · ${cardSubtitle(item)}`).join('\n')}`,
+      reply: `${intro}\n${items.map((item) => `• ${item.name} · ${cardSubtitle(item, colour)}`).join('\n')}`,
       intent: 'other',
-      options: similar.map((item) => ({ title: item.code, value: item.code, description: null })),
+      options: items.map((item) => ({ title: item.code, value: item.code, description: null })),
       content: {
         kind: 'category',
-        categoryId: product.type,
-        categoryName: product.typeInfo.label,
-        itemIds: similar.map((item) => item.id),
-        intro: opener,
-        cards: similar.map((item) => ({
+        categoryId: type,
+        categoryName: typeInfo.label,
+        itemIds: items.map((item) => item.id),
+        intro,
+        cards: items.map((item) => ({
           id: productChoiceId('show', item.code),
           itemId: item.id,
           title: item.name,
-          subtitle: cardSubtitle(item),
-          imageUrl: photos.get(item.id) ?? null,
+          subtitle: cardSubtitle(item, colour),
+          imageUrl: photos.get(item.id)?.url ?? null,
           value: item.code,
         })),
         images: [],

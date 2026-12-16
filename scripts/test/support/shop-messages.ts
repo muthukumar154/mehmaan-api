@@ -34,26 +34,48 @@ export const SHOP_MESSAGES: ShopMessage[] = [
   { say: 'Pink wala', expect: 'ask', has: [/Kaunsa product/] },
   { say: 'Evlo?', expect: 'ask', has: [/Endha product/] },
   { say: 'Idhu iruka?', expect: 'ask', has: [/Endha product/] },
-  { say: 'andha blue kurti la XL iruka?', expect: 'ask', has: [/Endha product/] },
-  { say: 'blue kurti XL under 1500', expect: 'ask' },
   { say: 'black saree chahiye', expect: 'ask' },
   { say: 'Is the green silk saree from your story available?', expect: 'ask' },
   { say: 'the pink one', after: ['Price?'], expect: 'handoff:product_unclear' },
   { say: 'reel wala', after: ['Price?'], expect: 'handoff:product_unclear' },
+
+  // ── Described instead of named: what is in stock like that ──────────
+  {
+    say: 'andha blue kurti la XL iruka?',
+    expect: 'product',
+    has: [/Iruku, Blue \/ XL/, /KUR-101/],
+  },
+  { say: 'blue kurti XL under 1500', expect: 'product', has: [/KUR-101/, /₹1,299/] },
+  {
+    say: 'blue kurti under 1,000',
+    expect: 'product',
+    has: [/nothing in stock is exactly/, /KUR-101/],
+  },
+  { say: 'red kurtis', expect: 'product', has: [/nothing in stock is exactly/], not: [/KUR-102/] },
+  { say: 'anarkali price', expect: 'product', has: [/KUR-101/] },
+  { say: 'do you have sarees?', expect: 'product', has: [/SAR-101/], not: [/KUR/] },
+  { say: 'show me sarees', after: ANARKALI, expect: 'product', has: [/SAR-101/], not: [/KUR/] },
+  { say: 'saree iruka?', after: ANARKALI, expect: 'product', has: [/SAR-101/] },
+  { say: 'dress evlo?', after: ANARKALI, expect: 'product', has: [/KUR-101/, /₹1,299/] },
+  { say: 'kurti price?', after: ANARKALI, expect: 'product', has: [/KUR-101/] },
+
+  // ── A code the shop does not have ───────────────────────────────────
+  { say: 'KUR-999 price?', expect: 'product', has: [/can't find the code KUR-999/], not: [/₹/] },
+  { say: 'KUR-999 price?', after: ANARKALI, expect: 'product', has: [/KUR-999/], not: [/₹/] },
+  { say: 'kur 999 iruka?', after: ['Price?'], expect: 'product', has: [/KUR-999 code kidaikala/] },
+  { say: 'KUR-1011', expect: 'product', has: [/can't find the code KUR-1011/] },
 
   // ── A code, however it is typed ─────────────────────────────────────
   { say: 'KUR-101', expect: 'product', has: [/KUR-101/, /₹1,299/, /₹1,450/, /M, XL/] },
   { say: 'kur 101 price?', expect: 'product', has: [/₹1,299/] },
   { say: 'KUR101 kitne ka hai', expect: 'product', has: [/₹1,299/, /Colours|Sizes/] },
   { say: 'Price of #kur-101 please', expect: 'product', has: [/₹1,299/] },
-  { say: 'KUR-1011', expect: 'info' },
   { say: 'SAR-101 and KUR-101 price', expect: 'product', has: [/₹4,500/, /₹1,299/] },
   { say: 'KUR-101', after: ['Price?'], expect: 'product', has: [/₹1,299/] },
 
   // ── An exact name ───────────────────────────────────────────────────
   { say: 'blue anarkali price', expect: 'product', has: [/KUR-101/, /₹1,299/] },
   { say: 'Peacock silk saree iruka?', expect: 'product', has: [/Iruku/, /SAR-101/] },
-  { say: 'anarkali price', expect: 'ask' },
 
   // ── Follow-ups about the same product are text ──────────────────────
   { say: 'XL iruka?', after: ANARKALI, expect: 'product', has: [/Iruku, XL/, /2 dhaan iruku/] },

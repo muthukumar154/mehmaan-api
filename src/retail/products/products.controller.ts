@@ -61,6 +61,8 @@ const stock = {
 /** Checked against the shop's own list in the service. */
 const typeId = z.string().regex(/^[a-z0-9_]{2,40}$/);
 
+const fileId = z.string().regex(/^[a-f0-9]{32}$/);
+
 const fields = {
   code: z.string().trim().max(24).nullish(),
   type: typeId,
@@ -73,7 +75,10 @@ const fields = {
     .transform((value) => value || null),
   price: paise,
   offerPrice: paise.nullish().transform((value) => value ?? null),
-  photoFileIds: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(PRODUCT_LIMITS.photos),
+  photoFileIds: z.array(fileId).max(PRODUCT_LIMITS.photos),
+  photoColours: z
+    .array(z.object({ fileId, colour: z.string().trim().min(1).max(40) }).strict())
+    .max(PRODUCT_LIMITS.photos),
   attributes: z.record(z.string().max(40), z.string().max(80)),
   sizeChart,
   active: z.boolean(),
@@ -90,6 +95,7 @@ const createSchema = z
   .object({
     ...fields,
     photoFileIds: fields.photoFileIds.default([]),
+    photoColours: fields.photoColours.default([]),
     attributes: fields.attributes.default({}),
     sizeChart: sizeChart.default([]),
     active: fields.active.default(true),

@@ -18,7 +18,14 @@ import {
 } from '../../src/retail/products/product-types';
 import { ProductsController } from '../../src/retail/products/products.controller';
 import { stockOf } from '../../src/retail/products/products.service';
-import { fakeCatalogue, PHOTO, productInput, sizeRow, sizes } from './support/fake-catalogue';
+import {
+  fakeCatalogue,
+  PHOTO,
+  PHOTO_2,
+  productInput,
+  sizeRow,
+  sizes,
+} from './support/fake-catalogue';
 
 const SHOP = { id: 's1' };
 const OTHER = { id: 's2' };
@@ -143,6 +150,31 @@ void test('photos are kept, and details the type does not have are dropped', asy
   assert.deepEqual(linked, [PHOTO]);
   assert.equal(product.photos.length, 1);
   assert.deepEqual(product.attributes, { fabric: 'Rayon' });
+});
+
+void test('a photo can be marked with a colour', async () => {
+  const { service } = fakeCatalogue();
+  const product = await service.create(
+    SHOP,
+    productInput({
+      photoFileIds: [PHOTO, PHOTO_2],
+      photoColours: [
+        { fileId: PHOTO_2, colour: ' Sky  Blue ' },
+        { fileId: 'b'.repeat(32), colour: 'Red' },
+      ],
+    }),
+  );
+  const marks = (photos: Array<{ colour: string | null }>) => photos.map(({ colour }) => colour);
+  assert.deepEqual(marks(product.photos), [null, 'Sky Blue']);
+  // Not mentioned: kept. An empty list clears them.
+  assert.deepEqual(marks((await service.update(SHOP, product.id, { name: 'New' })).photos), [
+    null,
+    'Sky Blue',
+  ]);
+  assert.deepEqual(marks((await service.update(SHOP, product.id, { photoColours: [] })).photos), [
+    null,
+    null,
+  ]);
 });
 
 void test('the list finds by code, name, colour, type and stock', async () => {

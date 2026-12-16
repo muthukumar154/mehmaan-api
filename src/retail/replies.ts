@@ -36,6 +36,15 @@ const TEXT = {
     notMade: (what: string) => `Sorry, this one doesn't come in ${what}.`,
     soldOut: (name: string) => `Sorry, ${name} is sold out.`,
     similar: () => 'You may like these, all in stock:',
+    found: (shown: number, total: number) =>
+      total > shown
+        ? `Here are ${shown} of ${total}. Tell me a colour, size or budget to see others:`
+        : 'Here is what we have in stock:',
+    noMatch: () => 'Sorry, nothing in stock is exactly like that. You may like these:',
+    unknownCode: (code: string) =>
+      `Sorry, I can't find the code ${code}. Please check it, or tell me what you are looking for.`,
+    otherPhoto: () => 'The photo may show another colour.',
+    otherPhotos: () => 'Some photos may show another colour.',
     left: (count: number) => `Only ${count} left.`,
     fits: (size: string, measure: string) => `For ${measure}, size ${size} should fit.`,
     noFit: (measure: string) => `Our size chart has no size for ${measure}.`,
@@ -66,6 +75,15 @@ const TEXT = {
     notMade: (what: string) => `Sorry ji, yeh ${what} mein nahi aata.`,
     soldOut: (name: string) => `Sorry ji, ${name} sold out hai.`,
     similar: () => 'Yeh dekhiye, sab stock mein hain:',
+    found: (shown: number, total: number) =>
+      total > shown
+        ? `${total} mein se yeh ${shown} dekhiye. Aur ke liye colour, size ya budget bataiye:`
+        : 'Yeh sab stock mein hain:',
+    noMatch: () => 'Sorry ji, bilkul waisa abhi stock mein nahi hai. Yeh dekhiye:',
+    unknownCode: (code: string) =>
+      `Sorry ji, ${code} code nahi mila. Ek baar check kijiye, ya bataiye kya dekhna hai.`,
+    otherPhoto: () => 'Photo doosre colour ki ho sakti hai.',
+    otherPhotos: () => 'Kuch photos doosre colour ki ho sakti hain.',
     left: (count: number) => `Sirf ${count} bache hain.`,
     fits: (size: string, measure: string) => `${measure} ke liye ${size} size sahi rahega.`,
     noFit: (measure: string) => `Hamare size chart mein ${measure} ka size nahi hai.`,
@@ -97,6 +115,15 @@ const TEXT = {
     notMade: (what: string) => `Sorry, idhu ${what} la varadhu.`,
     soldOut: (name: string) => `Sorry, ${name} sold out aagiduchu.`,
     similar: () => 'Idhu paarunga, ellam stock la iruku:',
+    found: (shown: number, total: number) =>
+      total > shown
+        ? `${total} la indha ${shown} paarunga. Vera venumna colour, size illa budget sollunga:`
+        : 'Idhellam stock la iruku:',
+    noMatch: () => 'Sorry, adhe maadhiri ippo stock la illa. Idhu paarunga:',
+    unknownCode: (code: string) =>
+      `Sorry, ${code} code kidaikala. Konjam check pannunga, illa enna venum nu sollunga.`,
+    otherPhoto: () => 'Photo vera colour la irukalam.',
+    otherPhotos: () => 'Sila photos vera colour la irukalam.',
     left: (count: number) => `${count} dhaan iruku.`,
     fits: (size: string, measure: string) => `${measure} ku ${size} size correct ah irukum.`,
     noFit: (measure: string) => `Enga size chart la ${measure} ku size illa.`,
@@ -136,7 +163,7 @@ const unique = (values: string[]) => [...new Set(values.filter(Boolean))];
 
 /** "M, L, XL", or "Blue: M, L; Pink: S" when colours differ in their sizes. */
 export function availableSizes(product: ShopProduct, colour?: string | null): string {
-  const variants = inStock(product).filter((variant) => !colour || isColour(variant, colour));
+  const variants = inColour(product.variants, colour).filter(isAvailable);
   const bySet = new Map<string, string>();
   for (const name of unique(variants.map((variant) => variant.colour))) {
     const sizes = variants.filter((variant) => variant.colour === name).map((v) => v.size);
@@ -151,9 +178,16 @@ function namesColours(sizes: string, colours: string[]): boolean {
   return colours.length > 1 && sizes.startsWith(`${colours[0]} (`);
 }
 
-/** "Blue" is asked for and "Navy Blue" is sold: that is a blue one. */
-function isColour(variant: Variant, colour: string): boolean {
-  return ` ${variant.colour.toLowerCase()} `.includes(` ${colour.toLowerCase()} `);
+/**
+ * "Blue" is asked for and "Navy Blue" is sold: that is a blue one. But when
+ * plain "White" is sold too, "White and Green" is not what was asked for.
+ */
+export function inColour(variants: Variant[], colour?: string | null): Variant[] {
+  if (!colour) return variants;
+  const asked = colour.toLowerCase();
+  const same = variants.filter((variant) => variant.colour.toLowerCase() === asked);
+  if (same.length) return same;
+  return variants.filter((variant) => ` ${variant.colour.toLowerCase()} `.includes(` ${asked} `));
 }
 
 /** Pieces left when every one of these is counted and few remain. */
@@ -182,9 +216,14 @@ export function cardText(product: ShopProduct, lang: Lang): string {
 }
 
 /** Short facts under a card's title where space is tight. */
-export function cardSubtitle(product: ShopProduct): string {
+export function cardSubtitle(product: ShopProduct, colour?: string | null): string {
   const price = rupees(product.offerPrice ?? product.price);
-  return [product.code, price, availableSizes(product)].filter(Boolean).join(' · ');
+  const found = colour ? inColour(product.variants, colour).filter(isAvailable) : [];
+  const names = unique(found.map((variant) => variant.colour));
+  const sizes = availableSizes(product, found.length ? colour : null);
+  return [product.code, price, namesColours(sizes, names) ? null : names.join(', '), sizes]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 export function priceLine(product: ShopProduct, lang: Lang): string {
@@ -200,10 +239,8 @@ export function stockLine(
   lang: Lang,
 ): string {
   const t = TEXT[lang];
-  const matching = product.variants.filter(
-    (variant) =>
-      (!asked.size || variant.size.toLowerCase() === asked.size.toLowerCase()) &&
-      (!asked.colour || isColour(variant, asked.colour)),
+  const matching = inColour(product.variants, asked.colour).filter(
+    (variant) => !asked.size || variant.size.toLowerCase() === asked.size.toLowerCase(),
   );
   const what = [asked.colour ? capital(asked.colour) : null, asked.size]
     .filter(Boolean)
@@ -215,8 +252,9 @@ export function stockLine(
     const sizes = asked.size ? null : availableSizes(product, asked.colour);
     return [
       what ? t.yes(what) : t.inStock(),
-      // A size asked without a colour: say which colours it is there in.
-      !asked.colour && colours.length && !namesColours(sizes ?? '', colours)
+      // Say which colours it is there in, unless that is just what was asked.
+      colours.some((name) => name.toLowerCase() !== asked.colour?.toLowerCase()) &&
+      !namesColours(sizes ?? '', colours)
         ? `${t.colours}: ${colours.join(', ')}.`
         : null,
       sizes ? `${t.sizes}: ${sizes}.` : null,

@@ -15,7 +15,7 @@ import { productChoiceText } from '../../src/retail/product-choice';
 import { numbersAreKnown } from '../../src/retail/shop-answer';
 import { WHATSAPP_RICH_LIMITS } from '../../src/whatsapp/adapter';
 import { business } from './support/flow-harness';
-import { PHOTO, productInput, sizes } from './support/fake-catalogue';
+import { PHOTO, PHOTO_2, productInput, sizes } from './support/fake-catalogue';
 import { lastReply, sampleShop } from './support/sample-shop';
 import { SHOP_MESSAGES } from './support/shop-messages';
 
@@ -292,7 +292,7 @@ void test("shoe sizes, ages and the shop's own words are understood", async () =
   assert.deepEqual(flow.handoffs, []);
 });
 
-void test("a shop's own type name asks for the product, not for the owner", async () => {
+void test("a shop's own type name finds its products", async () => {
   const { flow, service, shop } = await sampleShop();
   const { id } = await service.createType(shop, {
     name: 'Belt',
@@ -302,7 +302,184 @@ void test("a shop's own type name asks for the product, not for the owner", asyn
   });
   await service.create(shop, productInput({ type: id, name: 'Leather One' }));
   await flow.send('do you have belts?');
-  assert.match(lastReply(flow).text, ASKS);
+  assert.match(lastReply(flow).text, /Leather One \(BEL-101\)/);
+});
+
+void test('plain white is not "White and Green"', async () => {
+  const { flow, service, shop } = await sampleShop();
+  await service.switchType(shop, 'footwear', true);
+  await service.create(
+    shop,
+    productInput({
+      type: 'footwear',
+      name: 'Casual Sneakers',
+      variants: [
+        { colour: 'White', size: '8' },
+        { colour: 'White', size: '9', inStock: false },
+        { colour: 'White and Green', size: '9' },
+      ],
+    }),
+  );
+  const says = async (text: string) => {
+    await flow.send(text);
+    return lastReply(flow).text;
+  };
+  await says('FOO-101');
+  assert.match(await says('White size 9 available?'), /^Sorry, White \/ 9 is sold out/);
+  assert.match(await says('White and Green size 9?'), /^Yes, White and Green \/ 9 is available/);
+  assert.match(await says('white size 8?'), /^Yes, White \/ 8 is available\.$/);
+  // Not said exactly: the reply names the real colour.
+  assert.match(await says('green available?'), /Colours: White and Green/);
+});
+
+void test('many matches: five are shown with the count, sold out and hidden ones never', async () => {
+  const { flow, service, shop } = await sampleShop();
+  for (let index = 1; index <= 6; index += 1) {
+    await service.create(
+      shop,
+      productInput({
+        name: `Cotton Kurti ${index}`,
+        variants: [{ colour: 'Red', size: 'M' }],
+      }),
+    );
+  }
+  await service.create(shop, productInput({ name: 'Secret Kurti', active: false }));
+  await flow.send('show me red kurtis');
+  const { text, payload } = lastReply(flow);
+  assert.match(text, /^Here are 5 of 6\./);
+  assert.equal(payload.options?.length, 5);
+  assert.doesNotMatch(text, /Secret|Rayon|Anarkali/);
+  assert.deepEqual(flow.handoffs, []);
+});
+
+void test('a tote is a bag, though its name does not say so', async () => {
+  const { flow, service, shop } = await sampleShop();
+  await service.switchType(shop, 'bag', true);
+  const bag = (name: string, item: string, inStock: boolean) =>
+    productInput({
+      type: 'bag',
+      name,
+      attributes: { item },
+      variants: [{ colour: 'Black', size: 'Free size', inStock }],
+    });
+  await service.create(shop, bag('Laptop Tote', 'Tote', true));
+  await service.create(shop, bag('Quilted Sling Bag', 'Sling bag', false));
+  await flow.send('black bag chahiye');
+  assert.match(lastReply(flow).text, /Laptop Tote \(BAG-101\)/);
+  assert.doesNotMatch(lastReply(flow).text, /Sling/);
+});
+
+void test('while a saree is open, a described saree is a new search', async () => {
+  const { flow, service, shop } = await sampleShop();
+  await service.create(
+    shop,
+    productInput({
+      type: 'saree',
+      name: 'Organza Saree',
+      price: 299_900,
+      attributes: { fabric: 'Organza' },
+      variants: [
+        { colour: 'Mint Green', size: 'Free size' },
+        { colour: 'Black', size: 'Free size', inStock: false },
+      ],
+    }),
+  );
+  const says = async (text: string) => {
+    await flow.send('SAR-102');
+    await flow.send(text);
+    return lastReply(flow).text;
+  };
+  assert.match(await says('silk saree under 5000'), /Peacock Silk Saree \(SAR-101\)/);
+  assert.match(await says('silk saree'), /SAR-101/);
+  assert.match(await says('saree under 3000'), /SAR-102/);
+  // About the open one.
+  assert.match(await says('saree price?'), /^Organza Saree \(SAR-102\) is ₹2,999/);
+  assert.match(await says('black saree?'), /^Sorry, Black is sold out/);
+  assert.doesNotMatch(await says('saree silk ah?'), /SAR-101/);
+  assert.doesNotMatch(await says('is this a silk saree?'), /SAR-101/);
+});
+
+void test('real bags come before a wallet', async () => {
+  const { flow, service, shop } = await sampleShop();
+  await service.switchType(shop, 'bag', true);
+  const bag = (name: string, item: string) =>
+    productInput({
+      type: 'bag',
+      name,
+      attributes: { item },
+      variants: [{ colour: 'Black', size: 'Free size' }],
+    });
+  for (const [name, item] of [
+    ['Zip Wallet', 'Wallet'],
+    ['Laptop Tote', 'Tote'],
+    ['Coin Wallet', 'Wallet'],
+  ]) {
+    await service.create(shop, bag(name, item));
+  }
+  await flow.send('black bag');
+  assert.equal(lastReply(flow).payload.options?.[0].title, 'BAG-102');
+  await flow.send('wallets');
+  assert.doesNotMatch(lastReply(flow).text, /Tote/);
+});
+
+void test('the customer is told when the photo may show another colour', async () => {
+  const { flow, service, shop } = await sampleShop();
+  await service.switchType(shop, 'bag', true);
+  const bag = (name: string, photoFileIds: string[]) =>
+    productInput({
+      type: 'bag',
+      name,
+      photoFileIds,
+      variants: [
+        { colour: 'Natural', size: 'Free size' },
+        { colour: 'Black', size: 'Free size' },
+      ],
+    });
+  await service.create(shop, bag('Canvas Bag', [PHOTO]));
+  const says = async (text: string) => {
+    await flow.send(text);
+    return lastReply(flow).text;
+  };
+  assert.match(await says('black bag'), /Black is available.*The photo may show another colour\./);
+  assert.doesNotMatch(await says('natural bags'), /photo/i);
+  assert.doesNotMatch(await says('bags'), /photo/i);
+  await service.create(shop, bag('Jute Bag', []));
+  assert.match(await says('black bags'), /in stock:\nSome photos may show another colour\.\n•/);
+  assert.match(await says('black bags dikhao'), /Kuch photos doosre colour ki/);
+  // Without a photo there is nothing to explain.
+  assert.doesNotMatch(await says('BAG-102 black'), /photo/i);
+});
+
+void test('the photo in the colour asked for is sent', async () => {
+  const { flow, service, shop } = await sampleShop();
+  await service.switchType(shop, 'bag', true);
+  await service.create(
+    shop,
+    productInput({
+      type: 'bag',
+      name: 'Zip Wallet',
+      photoFileIds: [PHOTO, PHOTO_2],
+      photoColours: [
+        { fileId: PHOTO, colour: 'Maroon' },
+        { fileId: PHOTO_2, colour: 'Black' },
+      ],
+      variants: ['Maroon', 'Black', 'Tan'].map((colour) => ({ colour, size: 'Free size' })),
+    }),
+  );
+  const says = async (text: string) => {
+    await flow.send(text);
+    const { text: reply, payload } = lastReply(flow);
+    const [card] = (payload.content?.cards ?? []) as unknown as Array<{ imageUrl: string }>;
+    return { reply, imageUrl: card.imageUrl };
+  };
+  const black = await says('BAG-101 black photo');
+  assert.ok(black.imageUrl.includes(PHOTO_2));
+  assert.doesNotMatch(black.reply, /another colour/);
+  assert.ok((await says('BAG-101 photo')).imageUrl.includes(PHOTO));
+  // No tan photo: the first one, with the note.
+  const tan = await says('BAG-101 tan photo');
+  assert.ok(tan.imageUrl.includes(PHOTO));
+  assert.match(tan.reply, /The photo may show another colour/);
 });
 
 void test('a chest measurement is answered as chest', async () => {
