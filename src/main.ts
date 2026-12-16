@@ -81,6 +81,12 @@ async function bootstrap(): Promise<void> {
     raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }),
   );
 
+  // Product photos for shops.
+  app.use(
+    /^\/api\/hotels\/[^/]+\/products\/photos$/,
+    raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }),
+  );
+
   // Knowledge-base documents (PDF, DOCX, TXT, MD): the file is the body.
   app.use(
     /^\/api\/hotels\/[^/]+\/kb\/documents$/,

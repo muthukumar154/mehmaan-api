@@ -33,6 +33,7 @@ import { ConfigService } from '../config/config.service';
 import { isGreeting } from '../common/intents';
 import { BOOK_A_ROOM, welcomeMessage } from './welcome';
 import { ContentService } from '../content/content.service';
+import { productChoiceText } from '../retail/product-choice';
 
 /** One polite line for anything the bot cannot read. No retry, no guessing. */
 const NON_TEXT_REPLY =
@@ -176,11 +177,18 @@ export class ChannelInboundService {
 
     // Story mentions and story replies are kept for staff; a canned "text
     // only" answer to someone tagging the hotel would read as a bot glitch.
-    if (turn.kind === 'story') return;
+    // A shop's customers ask "Price?" by replying to a story, so that is answered.
+    const shop = industryOf(hotel) === 'retail';
+    const storyQuestion =
+      shop && turn.kind === 'story' && turn.rawType === 'story_reply' && hasWords(turn.text);
+    if (turn.kind === 'story' && !storyQuestion) return;
+    const isText = turn.kind === 'text' || storyQuestion;
+    // A shop can ask for the product's code when it gets a photo or a post.
+    const attachment = shop && turn.kind === 'media' && turn.mediaType !== 'sticker';
 
     const reply = { hotelId: hotel.id, conversationId: conversation.id, channel: turn.channel };
 
-    if (turn.kind === 'text' && turn.text && isOptOut(turn.text)) {
+    if (isText && turn.text && isOptOut(turn.text)) {
       await this.conversations.update(conversation.id, { status: 'opted_out', botPaused: true });
       await this.outbound.queue({ ...reply, text: OPT_OUT_REPLY });
       return;
@@ -192,7 +200,7 @@ export class ChannelInboundService {
     // it again, so the buttons are always one "hi" away. When the guest only
     // said hello, the welcome is the whole answer.
     const firstContact = !conversation.messages?.length;
-    const greeting = turn.kind === 'text' && Boolean(turn.text) && isGreeting(turn.text ?? '');
+    const greeting = isText && Boolean(turn.text) && isGreeting(turn.text ?? '');
     const welcoming = firstContact || greeting;
     if (welcoming) void this.showTyping(adapter, hotel, turn);
     const welcomed = welcoming && (await this.sendWelcome(hotel, reply));
@@ -207,12 +215,21 @@ export class ChannelInboundService {
       return;
     }
 
-    if (turn.kind !== 'text' || !turn.text) {
+    if (!attachment && (!isText || !turn.text)) {
       await this.outbound.queue({ ...reply, text: NON_TEXT_REPLY });
       return;
     }
 
-    await this.answer(hotel, adapter, conversation.id, turn, inboundId, null, welcoming);
+    await this.answer(
+      hotel,
+      adapter,
+      conversation.id,
+      turn,
+      inboundId,
+      null,
+      welcoming,
+      attachment,
+    );
   }
 
   /**
@@ -375,6 +392,8 @@ export class ChannelInboundService {
     bookingForm: BookingFormData | null,
     /** The welcome step already showed "typing…" for this message. */
     typingShown = false,
+    /** Shops: a photo, post or voice message, which the assistant cannot open. */
+    attachment = false,
   ): Promise<void> {
     // `conversation` is re-read by the turn service, so a staff pause that
     // happened while this job was queued is honoured inside `run` too.
@@ -396,6 +415,7 @@ export class ChannelInboundService {
       supportsInteractive:
         Boolean(adapter.interactive) && typeof adapter.sendInteractive === 'function',
       bookingForm,
+      attachment,
     });
 
     if (result.outboundMessageId) {
@@ -484,6 +504,7 @@ export class ChannelInboundService {
     if (conversation.status === 'opted_out') return;
     await this.conversations.setBotPaused(conversation.id, true);
     await this.conversations.setHandoff(conversation.id, { reason: `staff_${turn.channel}_app` });
+    if (conversation.ownerAttention) await this.conversations.clearOwnerAttention(conversation.id);
     this.publish('conversation.updated', hotel.id, conversation.id);
     this.logger.log(
       `Staff replied in the ${turn.channel} app; bot paused for conversation ${conversation.id}`,
@@ -499,6 +520,14 @@ export class ChannelInboundService {
     choice: { id: string; title: string; value: string; kind: string | null } | null;
   }> {
     if (!turn.choiceId) return { choice: null };
+
+    // A product card's button says which product it belongs to.
+    const product = productChoiceText(turn.choiceId);
+    if (product) {
+      const title = turn.text ?? product;
+      turn.text = product;
+      return { choice: { id: turn.choiceId, title, value: product, kind: 'cards' } };
+    }
 
     // Resolve against the message that was actually tapped, never against the
     // model's latest proposal: an old message keeps its old meaning. Instagram
@@ -636,6 +665,11 @@ const TYPING_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 type AnswerTurn = Pick<InboundTurn, 'text' | 'channel' | 'userId'> & {
   providerMessageId: string | null;
 };
+
+/** False for a lone emoji or sticker-like reply, which asks nothing. */
+function hasWords(text: string | null): boolean {
+  return /[\p{L}\p{N}?]/u.test(text ?? '');
+}
 
 function contactOf(turn: InboundTurn, hotel: Hotel): ConversationContact {
   return {

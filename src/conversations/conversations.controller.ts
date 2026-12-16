@@ -14,7 +14,7 @@ import { z } from 'zod';
 import type { Conversation, Hotel, Message } from '../generated/prisma-mongo';
 import { CurrentActor, CurrentHotel, CurrentUser } from '../auth/current-user.decorator';
 import type { AuthenticatedUser } from '../auth/request-context';
-import { HotelScoped, RequirePermission } from '../auth/decorators';
+import { ForIndustry, HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { AuditLogRepository } from '../prisma/mongo/repositories/ops.repository';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
@@ -249,6 +249,7 @@ export class ConversationsController {
     await this.conversations.setBotPaused(conversation.id, true);
     await this.conversations.setHandoff(conversation.id, { reason: 'staff_reply' });
     await this.conversations.assign(conversation.id, actor.userId);
+    if (conversation.ownerAttention) await this.conversations.clearOwnerAttention(conversation.id);
     this.changed(hotel, conversation.id);
 
     if (created) {
@@ -309,6 +310,35 @@ export class ConversationsController {
     return { resolved: true };
   }
 
+  /** Turns a shop's assistant back on without closing the chat. */
+  @Post(':id/resume')
+  @RequirePermission('conversation:reply')
+  @HotelScoped()
+  @ForIndustry('retail')
+  async resume(
+    @CurrentHotel() hotel: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+  ) {
+    const conversation = await this.findConversation(hotel, id);
+    if (conversation.status === 'opted_out') {
+      throw new ConflictException({
+        code: 'opted_out',
+        message: 'The customer asked not to be contacted.',
+      });
+    }
+    await this.conversations.resumeBot(conversation.id);
+    await this.audit.record({
+      hotelId: hotel.id,
+      actorUserId: actor.userId,
+      action: 'conversation.resume',
+      targetType: 'conversation',
+      targetId: conversation.id,
+    });
+    this.changed(hotel, conversation.id);
+    return { resumed: true };
+  }
+
   private changed(hotel: Hotel, conversationId: string): void {
     this.realtime?.publish({ type: 'conversation.updated', hotelId: hotel.id, conversationId });
   }
@@ -333,6 +363,7 @@ function toSummary(conversation: Conversation) {
     status: conversation.status,
     botPaused: conversation.botPaused,
     handoff: conversation.handoff,
+    ownerAttention: conversation.ownerAttention,
     assignedTo: conversation.assignedTo,
     assignedAt: conversation.assignedAt,
     leadId: conversation.leadId,

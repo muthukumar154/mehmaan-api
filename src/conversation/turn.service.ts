@@ -75,6 +75,8 @@ export interface TurnInput {
   supportsInteractive?: boolean;
   /** Stay details from a submitted booking form; these win over the model. */
   bookingForm?: BookingFormData | null;
+  /** Shops: the customer sent a photo, post or voice message, maybe with a caption. */
+  attachment?: boolean;
 }
 
 export interface RetrievedContext {

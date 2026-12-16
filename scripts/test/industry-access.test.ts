@@ -74,12 +74,13 @@ void test('a stranger gets the permission error, not the industry', async () => 
   );
 });
 
-void test('owners manage products; staff read them and handle orders', () => {
+void test('owners manage products; staff read them, change stock and handle orders', () => {
   const owner = permissionsForRole('owner');
   const staff = permissionsForRole('staff');
   for (const p of ['product:read', 'product:manage', 'order:read', 'order:decide'] as const) {
     assert.ok(owner.has(p), `owner ${p}`);
   }
   assert.ok(staff.has('product:read') && staff.has('order:read') && staff.has('order:decide'));
+  assert.ok(owner.has('product:stock') && staff.has('product:stock'));
   assert.ok(!staff.has('product:manage'));
 });

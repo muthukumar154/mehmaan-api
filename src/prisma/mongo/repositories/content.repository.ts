@@ -169,6 +169,12 @@ export class ContentRepository {
       select: { photoFileIds: true },
     });
     for (const roomType of roomTypes) for (const id of roomType.photoFileIds) used.add(id);
+    // And the photos of a shop's products.
+    const products = await this.client.product.findMany({
+      where: { hotelId: { in: [...new Set(linked.map((file) => file.hotelId))] } },
+      select: { photoFileIds: true },
+    });
+    for (const product of products) for (const id of product.photoFileIds) used.add(id);
     return [...pending, ...linked.filter((file) => !used.has(file.id))].slice(0, take);
   }
 

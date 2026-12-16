@@ -9,7 +9,9 @@ import type { InboundTurn } from '../../../src/channels/channel.types';
 import { ChannelInboundService } from '../../../src/channels/inbound.service';
 import { ConversationTurnService } from '../../../src/conversation/turn.service';
 import { HOTEL_DEFAULTS } from '../../../src/hotels/hotel-defaults';
+import type { ProductsService } from '../../../src/retail/products/products.service';
 import { RetailTurnService } from '../../../src/retail/retail-turn.service';
+import { fakeCatalogue } from './fake-catalogue';
 
 type Row = Record<string, unknown>;
 
@@ -41,7 +43,19 @@ export function decision(overrides: Partial<ReplyDecision> = {}): ReplyDecision 
   };
 }
 
-export function createFlow(hotel: Hotel, modelReply: ReplyDecision = decision()) {
+export interface ShopFakes {
+  products?: ProductsService;
+  /** The shop's knowledge base: its whole text, or null when empty. */
+  info?: string | null;
+  /** What the model returns for a question about the shop. */
+  shopModel?: () => unknown;
+}
+
+export function createFlow(
+  hotel: Hotel,
+  modelReply: ReplyDecision = decision(),
+  shopFakes: ShopFakes = {},
+) {
   /** Hotel-only and paid steps, by name, in the order they ran. */
   const calls: string[] = [];
   const prompts: string[] = [];
@@ -49,6 +63,8 @@ export function createFlow(hotel: Hotel, modelReply: ReplyDecision = decision())
   const queued: Row[] = [];
   const enqueued: Row[] = [];
   const handoffs: string[] = [];
+  /** Questions left for a shop's owner. */
+  const attention: string[] = [];
   const captured: Row[] = [];
 
   const conversation = {
@@ -80,6 +96,14 @@ export function createFlow(hotel: Hotel, modelReply: ReplyDecision = decision())
     },
     setHandoff: (_id: string, handoff: { reason: string }) => {
       handoffs.push(handoff.reason);
+      return Promise.resolve();
+    },
+    setRetailState: (_id: string, retail: unknown) => {
+      Object.assign(conversation, { retail });
+      return Promise.resolve();
+    },
+    setOwnerAttention: (_id: string, question: string) => {
+      attention.push(question);
       return Promise.resolve();
     },
     setBotPaused: (_id: string, paused: boolean) => {
@@ -136,7 +160,34 @@ export function createFlow(hotel: Hotel, modelReply: ReplyDecision = decision())
     { create: spy('booking-link', 'https://example.test/book/t') } as never,
     undefined,
     undefined,
-    new RetailTurnService(conversations as never, messages as never),
+    new RetailTurnService(
+      conversations as never,
+      messages as never,
+      shopFakes.products ?? fakeCatalogue().service,
+      {
+        search: () => {
+          calls.push('shop-info');
+          const chunks = shopFakes.info
+            ? [{ sourceTitle: 'Shop info', sourceType: 'policies', content: shopFakes.info }]
+            : [];
+          return Promise.resolve({ chunks, overrides: [], degraded: [] });
+        },
+      } as never,
+      {
+        complete: (request: { system: string }) => {
+          calls.push('shop-model');
+          prompts.push(request.system);
+          const value = shopFakes.shopModel?.() ?? { answered: false, reply: '' };
+          return Promise.resolve({
+            text: JSON.stringify(value),
+            provider: 'fake',
+            model: 'fake',
+            latencyMs: 0,
+            fallbacks: 0,
+          });
+        },
+      } as never,
+    ),
   );
 
   const inbound = new ChannelInboundService(
@@ -213,6 +264,7 @@ export function createFlow(hotel: Hotel, modelReply: ReplyDecision = decision())
     queued,
     enqueued,
     handoffs,
+    attention,
     captured,
     replies: () => stored.filter((row) => row.direction === 'outbound'),
   };

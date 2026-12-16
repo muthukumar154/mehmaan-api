@@ -1,6 +1,6 @@
 /**
- * What a shop does with a customer message. Until product search exists, the
- * rule is: greet, hand over, and never touch anything that belongs to hotels.
+ * A shop must never touch anything that belongs to hotels. What it answers is
+ * in retail-answers.test.ts.
  * Run: pnpm test:unit
  */
 import { test } from 'node:test';
@@ -10,7 +10,6 @@ import { ReplyService } from '../../src/agent/reply.service';
 import { welcomeOptions } from '../../src/channels/welcome';
 import { ConversationTurnService } from '../../src/conversation/turn.service';
 import { industryOf } from '../../src/hotels/industry';
-import { RETAIL_HANDOFF_REASON } from '../../src/retail/retail-turn.service';
 import { business, createFlow, optionTitles } from './support/flow-harness';
 
 const shop = () => business({ industry: 'retail', name: 'Asha Boutique' });
@@ -39,17 +38,17 @@ for (const text of [
   'How much is it?',
   'Room for 2 from 12 to 14 Jan',
 ]) {
-  void test(`shop: "${text}" goes to the owner, with no hotel step and no model`, async () => {
+  void test(`shop: "${text}" touches no hotel step and no hotel prompt`, async () => {
     const flow = createFlow(shop());
     flow.returning();
     await flow.send(text);
-    assert.deepEqual(flow.calls, []);
+    assert.deepEqual(
+      flow.calls.filter((call) => !call.startsWith('shop-') && call !== 'knowledge-gap'),
+      [],
+    );
     assert.equal(flow.replies().length, 1);
-    assert.match(String(flow.replies()[0].text), /Asha Boutique will reply/);
-    assert.doesNotMatch(String(flow.replies()[0].text), /hotel|₹|\d/i);
+    assert.doesNotMatch(String(flow.replies()[0].text), /hotel|₹/i);
     assert.equal(flow.enqueued.length, 1, 'the reply is queued for delivery');
-    assert.deepEqual(flow.handoffs, [RETAIL_HANDOFF_REASON]);
-    assert.equal(flow.conversation.botPaused, true);
   });
 }
 

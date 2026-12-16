@@ -1,0 +1,350 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Header,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
+import type { Request } from 'express';
+import { z } from 'zod';
+import type { Hotel, Prisma } from '../../generated/prisma-mongo';
+import { CurrentActor, CurrentHotel } from '../../auth/current-user.decorator';
+import { ForIndustry, HotelScoped, RequirePermission } from '../../auth/decorators';
+import type { Actor } from '../../auth/policy';
+import { ZodPipe } from '../../common/zod.pipe';
+import { ConfigService } from '../../config/config.service';
+import { checkUpload, safeFileName } from '../../content/files';
+import { FILE_STORAGE, type FileStorage } from '../../content/storage/file-storage';
+import { ContentRepository } from '../../prisma/mongo/repositories/content.repository';
+import { AuditLogRepository } from '../../prisma/mongo/repositories/ops.repository';
+import { cleanChart, PRODUCT_LIMITS, ProductsService } from './products.service';
+
+// Money is integer paise. ₹10,00,000 is the ceiling.
+const paise = z.number().int().min(100).max(100_000_000);
+const inches = z
+  .number()
+  .min(10)
+  .max(100)
+  .nullish()
+  .transform((value) => value ?? null);
+
+const sizeChart = z
+  .array(
+    z
+      .object({
+        size: z.string().trim().min(1).max(20),
+        bustMin: inches,
+        bustMax: inches,
+        waistMin: inches,
+        waistMax: inches,
+        hipMin: inches,
+        hipMax: inches,
+      })
+      .strict(),
+  )
+  .max(PRODUCT_LIMITS.sizeRows)
+  .transform(cleanChart);
+
+const stock = {
+  inStock: z.boolean().optional(),
+  count: z.number().int().min(0).max(9_999).nullable().optional(),
+};
+
+/** Checked against the shop's own list in the service. */
+const typeId = z.string().regex(/^[a-z0-9_]{2,40}$/);
+
+const fields = {
+  code: z.string().trim().max(24).nullish(),
+  type: typeId,
+  name: z.string().trim().min(2).max(80),
+  description: z
+    .string()
+    .trim()
+    .max(1_000)
+    .nullish()
+    .transform((value) => value || null),
+  price: paise,
+  offerPrice: paise.nullish().transform((value) => value ?? null),
+  photoFileIds: z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(PRODUCT_LIMITS.photos),
+  attributes: z.record(z.string().max(40), z.string().max(80)),
+  sizeChart,
+  active: z.boolean(),
+  variants: z
+    .array(
+      z
+        .object({ colour: z.string().max(40), size: z.string().trim().min(1).max(20), ...stock })
+        .strict(),
+    )
+    .min(1, 'Add at least one size.')
+    .max(PRODUCT_LIMITS.variants),
+};
+const createSchema = z
+  .object({
+    ...fields,
+    photoFileIds: fields.photoFileIds.default([]),
+    attributes: fields.attributes.default({}),
+    sizeChart: sizeChart.default([]),
+    active: fields.active.default(true),
+  })
+  .strict();
+
+/**
+ * `.partial()` alone is not enough: a field that turns "missing" into null
+ * would clear what the request never mentioned.
+ */
+const patchSchema = z
+  .object({
+    ...fields,
+    description: z.string().trim().max(1_000).nullable(),
+    offerPrice: paise.nullable(),
+  })
+  .partial()
+  .strict();
+
+const stockSchema = z
+  .object({
+    changes: z
+      .array(z.object({ variantId: z.string().min(1).max(64), ...stock }).strict())
+      .min(1)
+      .max(PRODUCT_LIMITS.variants),
+  })
+  .strict();
+
+const listSchema = z.object({
+  q: z.string().trim().max(80).optional(),
+  type: typeId.optional(),
+  stock: z.enum(['in', 'out']).optional(),
+  page: z.coerce.number().int().min(1).max(1_000).default(1),
+});
+const chartSchema = z.object({ rows: sizeChart }).strict();
+const typeSwitchSchema = z.object({ enabled: z.boolean() }).strict();
+const ownTypeSchema = z
+  .object({
+    name: z.string().trim().min(2).max(40),
+    prefix: z.string().trim().max(5),
+    sizes: z
+      .array(z.string().trim().min(1).max(20))
+      .min(1, 'Add at least one size.')
+      .max(PRODUCT_LIMITS.typeSizes),
+    chart: z.boolean(),
+  })
+  .strict();
+
+/**
+ * A shop's products. Owners change everything; staff may only change stock,
+ * which has its own route and permission.
+ */
+@Controller('api/hotels/:slug/products')
+@HotelScoped()
+@ForIndustry('retail')
+export class ProductsController {
+  constructor(
+    private readonly products: ProductsService,
+    private readonly files: ContentRepository,
+    private readonly audit: AuditLogRepository,
+    private readonly config: ConfigService,
+    @Inject(FILE_STORAGE) private readonly storage: FileStorage,
+  ) {}
+
+  @Get()
+  @Header('Cache-Control', 'no-store')
+  @RequirePermission('product:read')
+  list(
+    @CurrentHotel() shop: Hotel,
+    @Query(new ZodPipe(listSchema, 'search')) query: z.infer<typeof listSchema>,
+  ) {
+    return this.products.list(shop, query);
+  }
+
+  @Get('setup')
+  @Header('Cache-Control', 'no-store')
+  @RequirePermission('product:read')
+  setup(@CurrentHotel() shop: Hotel) {
+    return this.products.setup(shop);
+  }
+
+  /** Offer this type for new products, or stop offering it. */
+  @Put('types/:type/enabled')
+  @RequirePermission('product:manage')
+  async switchType(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('type', new ZodPipe(typeId, 'product type')) type: string,
+    @Body(new ZodPipe(typeSwitchSchema, 'switch')) body: z.infer<typeof typeSwitchSchema>,
+  ) {
+    const setup = await this.products.switchType(shop, type, body.enabled);
+    await this.record(shop, actor, 'product.types', type, body);
+    return setup;
+  }
+
+  @Post('types')
+  @RequirePermission('product:manage')
+  async createType(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Body(new ZodPipe(ownTypeSchema, 'product type')) body: z.infer<typeof ownTypeSchema>,
+  ) {
+    const { id, setup } = await this.products.createType(shop, body);
+    await this.record(shop, actor, 'product.types', id, { created: body.name });
+    return setup;
+  }
+
+  @Patch('types/:type')
+  @RequirePermission('product:manage')
+  async updateType(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('type', new ZodPipe(typeId, 'product type')) type: string,
+    @Body(new ZodPipe(ownTypeSchema, 'product type')) body: z.infer<typeof ownTypeSchema>,
+  ) {
+    const setup = await this.products.updateType(shop, type, body);
+    await this.record(shop, actor, 'product.types', type, { changed: body.name });
+    return setup;
+  }
+
+  @Delete('types/:type')
+  @RequirePermission('product:manage')
+  async deleteType(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('type', new ZodPipe(typeId, 'product type')) type: string,
+  ) {
+    const { name, setup } = await this.products.deleteType(shop, type);
+    await this.record(shop, actor, 'product.types', type, { deleted: name });
+    return setup;
+  }
+
+  @Put('size-charts/:type')
+  @RequirePermission('product:manage')
+  async setSizeChart(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('type', new ZodPipe(typeId, 'product type')) type: string,
+    @Body(new ZodPipe(chartSchema, 'size chart')) body: z.infer<typeof chartSchema>,
+  ) {
+    const setup = await this.products.setSizeChart(shop, type, body.rows);
+    await this.record(shop, actor, 'product.size_chart', type, { sizes: body.rows.length });
+    return setup;
+  }
+
+  /**
+   * The raw JPEG or PNG is the body, its name in `x-filename`. The file is
+   * removed after a day unless a product lists it.
+   */
+  @Post('photos')
+  @RequirePermission('product:manage')
+  async uploadPhoto(@CurrentHotel() shop: Hotel, @Req() request: Request) {
+    const bytes = Buffer.isBuffer(request.body) ? request.body : undefined;
+    const check = checkUpload(bytes, request.headers['content-type'], ['image']);
+    if (!check.ok) throw new BadRequestException(check.error);
+    const header = request.headers['x-filename'];
+    const name = safeFileName(
+      typeof header === 'string' ? header : undefined,
+      check.file.extension,
+    );
+    const file = await this.files.createFile({
+      hotelId: shop.id,
+      kind: check.file.kind,
+      mimeType: check.file.mimeType,
+      size: (bytes as Buffer).length,
+      originalName: name,
+      storageKey: '',
+    });
+    const storageKey = `${shop.id}/${file.id}.${check.file.extension}`;
+    try {
+      await this.storage.put(storageKey, bytes as Buffer, check.file.mimeType);
+      await this.files.setStorageKey(file.id, storageKey);
+    } catch (error) {
+      await this.files.deleteFile(file.id);
+      throw error;
+    }
+    return { fileId: file.id, url: this.config.mediaUrl(file.id, name) };
+  }
+
+  @Get(':id')
+  @Header('Cache-Control', 'no-store')
+  @RequirePermission('product:read')
+  get(@CurrentHotel() shop: Hotel, @Param('id') id: string) {
+    return this.products.get(shop, id);
+  }
+
+  @Post()
+  @RequirePermission('product:manage')
+  async create(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Body(new ZodPipe(createSchema, 'product')) body: z.infer<typeof createSchema>,
+  ) {
+    const product = await this.products.create(shop, body);
+    await this.record(shop, actor, 'product.create', product.id, {
+      code: product.code,
+      price: product.price,
+      offerPrice: product.offerPrice,
+    });
+    return product;
+  }
+
+  @Patch(':id')
+  @RequirePermission('product:manage')
+  async update(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Body(new ZodPipe(patchSchema, 'product')) body: z.infer<typeof patchSchema>,
+  ) {
+    const product = await this.products.update(shop, id, body);
+    await this.record(shop, actor, 'product.update', id, {
+      code: product.code,
+      fields: Object.keys(body),
+      ...(body.price !== undefined ? { price: body.price } : {}),
+      ...(body.offerPrice !== undefined ? { offerPrice: body.offerPrice } : {}),
+    });
+    return product;
+  }
+
+  @Patch(':id/stock')
+  @RequirePermission('product:stock')
+  async setStock(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Body(new ZodPipe(stockSchema, 'stock change')) body: z.infer<typeof stockSchema>,
+  ) {
+    const { code, product } = await this.products.setStock(shop, id, body.changes);
+    await this.record(shop, actor, 'product.stock', id, { code, changes: body.changes });
+    return product;
+  }
+
+  @Delete(':id')
+  @RequirePermission('product:manage')
+  async delete(@CurrentHotel() shop: Hotel, @CurrentActor() actor: Actor, @Param('id') id: string) {
+    const removed = await this.products.delete(shop, id);
+    await this.record(shop, actor, 'product.delete', id, removed);
+    return { ok: true };
+  }
+
+  private async record(
+    shop: Hotel,
+    actor: Actor,
+    action: string,
+    targetId: string,
+    metadata: Record<string, unknown>,
+  ): Promise<void> {
+    await this.audit.record({
+      hotelId: shop.id,
+      actorUserId: actor.userId,
+      action,
+      targetType: 'product',
+      targetId,
+      metadata: metadata as Prisma.InputJsonValue,
+    });
+  }
+}

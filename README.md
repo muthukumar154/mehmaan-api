@@ -685,6 +685,28 @@ in the API log, means the app secret used for the HMAC does not belong to the ap
 that owns the Instagram webhook.
 
 
+## Shops (retail)
+
+A business with `industry: 'retail'` is answered by `src/retail`, never by the
+hotel steps. `RetailTurnService` checks a message in this order, and only the
+last step uses a model:
+
+1. Hand over and go silent: orders, payment, complaints, bulk, "talk to shop".
+2. Bargaining: the fixed price once, then hand over.
+3. A known product (code, exact name, or the one being discussed): price, sizes,
+   stock and size advice from the database, in English, Hinglish or Tanglish.
+4. A product question without a product: ask once for the code, then hand over.
+5. Anything else: the shop's knowledge base. A number the shop never wrote is
+   not sent. Without an answer the question is left for the owner
+   (`ownerAttention`) and the assistant stays on.
+
+Prices and stock never come from a model. Products live in
+`src/retail/products`. Ready-made product types are in `product-types.ts` (never
+rename an id); each shop switches on the ones it sells and can add its own
+(`ShopProductTypes`, one document per shop). Expected
+replies are in `scripts/test/support/shop-messages.ts`: add real customer
+messages there. `pnpm db:indexes` creates the unique index on product codes.
+
 ## Conversational booking (enquiry-only)
 
 The assistant captures the stay as the guest talks: dates, adults, children,

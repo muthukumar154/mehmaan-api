@@ -89,6 +89,36 @@ const RAW_INDEXES: RawIndex[] = [
     name: 'messages_hotelId_role_createdAt_idx',
     key: { hotelId: 1, role: 1, createdAt: -1 },
   },
+  // Retail products. The schema declares these too, under the same names: here
+  // they can be added to a live database without `db push`.
+  {
+    collection: 'products',
+    name: 'products_hotelId_codeKey_key',
+    key: { hotelId: 1, codeKey: 1 },
+    unique: true,
+  },
+  {
+    collection: 'products',
+    name: 'products_hotelId_createdAt_idx',
+    key: { hotelId: 1, createdAt: 1 },
+  },
+  {
+    collection: 'product_variants',
+    name: 'product_variants_productId_colour_size_key',
+    key: { productId: 1, colour: 1, size: 1 },
+    unique: true,
+  },
+  {
+    collection: 'product_variants',
+    name: 'product_variants_hotelId_idx',
+    key: { hotelId: 1 },
+  },
+  {
+    collection: 'size_charts',
+    name: 'size_charts_hotelId_type_key',
+    key: { hotelId: 1, type: 1 },
+    unique: true,
+  },
 ];
 
 async function listIndexes(collection: string): Promise<ExistingIndex[]> {

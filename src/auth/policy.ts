@@ -28,6 +28,7 @@ export const PERMISSIONS = [
   // Retail: the product catalogue, and order requests.
   'product:read',
   'product:manage',
+  'product:stock',
   'order:read',
   'order:decide',
   'platform:manage',
@@ -72,6 +73,7 @@ const OWNER_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'reservation:decide',
   'product:read',
   'product:manage',
+  'product:stock',
   'order:read',
   'order:decide',
 ]);
@@ -86,8 +88,9 @@ const STAFF_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   // Front-desk staff accept and reject booking requests.
   'reservation:read',
   'reservation:decide',
-  // Shop staff handle orders; only owners change products and prices.
+  // Shop staff handle orders and stock; only owners change products and prices.
   'product:read',
+  'product:stock',
   'order:read',
   'order:decide',
 ]);

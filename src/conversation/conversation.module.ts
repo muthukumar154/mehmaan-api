@@ -5,6 +5,7 @@ import { ContentModule } from '../content/content.module';
 import { KnowledgeModule } from '../knowledge/knowledge.module';
 import { LlmModule } from '../llm/llm.module';
 import { ReplyJudgeService } from '../agent/reply-judge.service';
+import { ProductsModule } from '../retail/products/products.module';
 import { RetailTurnService } from '../retail/retail-turn.service';
 import { StaffCorrectionService } from './staff-correction.service';
 import { ConversationTurnService } from './turn.service';
@@ -15,7 +16,7 @@ import { ConversationTurnService } from './turn.service';
  * The orchestrator lives here too, so every channel gets the same routing.
  */
 @Module({
-  imports: [LlmModule, KnowledgeModule, BookingModule, ContentModule],
+  imports: [LlmModule, KnowledgeModule, BookingModule, ContentModule, ProductsModule],
   providers: [
     ConversationTurnService,
     RetailTurnService,

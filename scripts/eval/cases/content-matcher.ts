@@ -206,8 +206,8 @@ export const contentMatcherCase = {
     assert(
       single?.messages.length === 1 &&
         photo?.kind === 'photoButton' &&
-        photo.button.id === 'c1' &&
-        photo.button.title === 'Explore' &&
+        photo.buttons[0].id === 'c1' &&
+        photo.buttons[0].title === 'Explore' &&
         photo.body.includes('Item 1'),
       'WhatsApp: one card → photo + Explore button',
     );
