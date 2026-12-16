@@ -1,6 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Conversation, ConversationContact, Hotel } from '../generated/prisma-mongo';
+import { StaffCorrectionService } from '../conversation/staff-correction.service';
 import { ConversationTurnService } from '../conversation/turn.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
@@ -15,12 +16,30 @@ import { normalizeQuestion } from '../common/text.util';
 import { isOptOut } from '../whatsapp/opt-out';
 import { ChannelAdapterRegistry } from './adapter.registry';
 import type { ChannelAdapter, InboundTurn } from './channel.types';
+import { readStoredInteractive } from './interactive';
 import { ChannelOutboundService } from './outbound.service';
+import {
+  describeBookingForm,
+  formSlots,
+  type BookingForm,
+  type BookingFormData,
+} from '../booking/booking-form';
+import { BookingFormRecorder } from '../booking/booking-form.recorder';
+import { BookingLinkService } from '../booking/booking-link.service';
+import { BOOKING_FORM_CTA } from '../conversation/turn.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { ConfigService } from '../config/config.service';
+import { isGreeting } from '../common/intents';
+import { BOOK_A_ROOM, welcomeMessage } from './welcome';
+import { ContentService } from '../content/content.service';
 
 /** One polite line for anything the bot cannot read. No retry, no guessing. */
 const NON_TEXT_REPLY =
   'Sorry, I can only read text messages right now. Could you type your question?';
+
+/** Sent with the booking-form button when the guest taps Book a room. */
+export const BOOKING_FORM_PROMPT =
+  'Tap below to share your stay details: dates, guests and contact info. It takes under a minute.';
 
 const OPT_OUT_REPLY =
   'You will not receive any more messages from us. If you change your mind, just message us again.';
@@ -52,6 +71,13 @@ export class ChannelInboundService {
     private readonly turns: ConversationTurnService,
     private readonly adapters: ChannelAdapterRegistry,
     @Optional() private readonly realtime?: RealtimeService,
+    /** Builds the welcome media links; without it the welcome is text only. */
+    @Optional() private readonly config?: ConfigService,
+    /** The catalogue categories shown as welcome buttons. */
+    @Optional() private readonly content?: ContentService,
+    @Optional() private readonly bookingLinks?: BookingLinkService,
+    @Optional() private readonly formRecorder?: BookingFormRecorder,
+    @Optional() private readonly corrections?: StaffCorrectionService,
   ) {}
 
   async handle(turn: InboundTurn): Promise<void> {
@@ -77,6 +103,11 @@ export class ChannelInboundService {
       return;
     }
 
+    // A tapped option is resolved before anything is
+    // stored, so the transcript shows what the guest actually meant and the
+    // model receives ordinary text rather than a provider id.
+    const enrichment = await this.enrich(turn);
+
     const receivedAt = parseDate(turn.receivedAt);
     const contact = contactOf(turn, hotel);
     const conversation = await this.conversations.ensure({
@@ -85,6 +116,8 @@ export class ChannelInboundService {
       channelUserId: turn.userId,
       contact,
     });
+    // A message to a resolved chat starts a new session (fresh bot memory, welcome again).
+    await this.conversations.startSessionIfResolved(conversation, receivedAt);
 
     // The 24h service window is anchored to the latest inbound message; every
     // free-form send (bot or staff) checks it before calling Meta.
@@ -110,7 +143,11 @@ export class ChannelInboundService {
       type,
       text: turn.text,
       mediaId: turn.mediaId,
-      payload: { rawType: turn.rawType, mediaType: turn.mediaType },
+      payload: {
+        rawType: turn.rawType,
+        mediaType: turn.mediaType,
+        ...(enrichment.choice ? { choice: enrichment.choice } : {}),
+      },
       createdAt: receivedAt,
     });
 
@@ -148,20 +185,190 @@ export class ChannelInboundService {
       return;
     }
 
+    // A new guest gets the hotel's welcome (text + photo/video/PDF + Book a room
+    // and the catalogue buttons) first. It is queued before the reply, and sends
+    // are ordered per conversation. A returning guest who only says hello gets
+    // it again, so the buttons are always one "hi" away. When the guest only
+    // said hello, the welcome is the whole answer.
+    const firstContact = !conversation.messages?.length;
+    const greeting = turn.kind === 'text' && Boolean(turn.text) && isGreeting(turn.text ?? '');
+    const welcoming = firstContact || greeting;
+    if (welcoming) void this.showTyping(adapter, hotel, turn);
+    const welcomed = welcoming && (await this.sendWelcome(hotel, reply));
+    if (welcomed && greeting) return;
+
+    // "Book a room" opens the booking form straight away: no model call.
+    if (enrichment.choice?.value === BOOK_A_ROOM.value && (await this.offerBookingForm(reply))) {
+      return;
+    }
+
     if (turn.kind !== 'text' || !turn.text) {
       await this.outbound.queue({ ...reply, text: NON_TEXT_REPLY });
       return;
     }
 
-    await this.answer(hotel, adapter, conversation.id, turn, inboundId);
+    await this.answer(hotel, adapter, conversation.id, turn, inboundId, null, welcoming);
+  }
+
+  /**
+   * The booking-form button, sent instead of a model reply when the guest taps
+   * Book a room. Returns false (the model answers instead) when no link could
+   * be made, so the tap is never left unanswered.
+   */
+  private async offerBookingForm(reply: {
+    hotelId: string;
+    conversationId: string;
+    channel: InboundTurn['channel'];
+  }): Promise<boolean> {
+    const conversation = await this.conversations.findById(reply.conversationId);
+    if (!this.bookingLinks || !conversation) return false;
+    try {
+      const url = await this.bookingLinks.create(conversation);
+      await this.outbound.queue({
+        ...reply,
+        text: BOOKING_FORM_PROMPT,
+        payload: {
+          intent: 'booking_form',
+          cta: { label: BOOKING_FORM_CTA, url },
+          trustedLinks: [url],
+        },
+      });
+      return true;
+    } catch (error) {
+      this.logger.warn(
+        `Booking form link failed for ${conversation.id}: ${(error as Error).message}`,
+      );
+      return false;
+    }
+  }
+
+  /**
+   * A guest submitted the booking form from a WhatsApp or Instagram link.
+   *
+   * The submission is stored as the guest's message before anything else, so
+   * it is never lost. `reply` then saves it on the enquiry and lead and queues
+   * the bot's answer (or hands the chat to staff when no reply can be sent);
+   * the page does not wait for it.
+   *
+   * Deliberately not routed through `process()`: a form is not a channel
+   * message, so it must not move the 24-hour reply window.
+   */
+  async submitBookingForm(input: {
+    conversationId: string;
+    /** Unique per submission (link id + count); a retried request is a no-op. */
+    submissionKey: string;
+    form: BookingForm;
+  }): Promise<{ reply: Promise<void> }> {
+    const done = { reply: Promise.resolve() };
+    const conversation = await this.conversations.findById(input.conversationId);
+    if (!conversation) throw new PermanentJobError('conversation_missing');
+    const hotel = await this.hotels.findById(conversation.hotelId);
+    if (!hotel || hotel.status !== 'active') throw new PermanentJobError('hotel_inactive');
+
+    const providerMessageId = `form:${input.submissionKey}`;
+    if (await this.messages.findByProviderMessageId(providerMessageId)) return done;
+    await this.conversations.startSessionIfResolved(conversation);
+
+    const text = describeBookingForm(input.form);
+    const inboundId = randomUUID().replace(/-/g, '');
+    const createdAt = new Date();
+    await this.messages.create({
+      id: inboundId,
+      hotelId: hotel.id,
+      conversationId: conversation.id,
+      providerMessageId,
+      direction: 'inbound',
+      role: 'guest',
+      type: 'form',
+      text,
+      payload: { rawType: 'booking_form', form: { ...input.form } },
+      createdAt,
+    });
+    await this.conversations.appendTurn(conversation.id, {
+      id: inboundId,
+      direction: 'inbound',
+      role: 'guest',
+      type: 'form',
+      text,
+      createdAt,
+    });
+    this.publish('message.created', hotel.id, conversation.id);
+
+    // The rest (enquiry, lead, the bot's answer) is many database round trips
+    // and a model call: it runs after the page has its answer.
+    return { reply: this.followUpBookingForm(hotel, conversation, input.form, text, inboundId) };
+  }
+
+  private async followUpBookingForm(
+    hotel: Hotel,
+    conversation: Conversation,
+    form: BookingForm,
+    text: string,
+    inboundId: string,
+  ): Promise<void> {
+    await this.formRecorder?.record(hotel, conversation, form);
+
+    if (conversation.status === 'opted_out') return;
+    if (conversation.status === 'waiting_human' || conversation.botPaused) return;
+
+    // Past the 24-hour window the bot may not message the guest: staff follow up.
+    const windowEndsAt = conversation.serviceWindowEndsAt;
+    if (!windowEndsAt || windowEndsAt.getTime() <= Date.now()) {
+      await this.conversations.setHandoff(conversation.id, {
+        reason: 'booking_form_window_closed',
+      });
+      this.publish('conversation.updated', hotel.id, conversation.id);
+      return;
+    }
+
+    const adapter = this.adapters.get(conversation.channel);
+    // The form has no channel message of its own: "typing…" is shown against
+    // the guest's last real message (usually the tap that opened the form).
+    const lastMessageId = await this.messages
+      .latestInboundProviderId(conversation.id, new Date(Date.now() - TYPING_LOOKBACK_MS))
+      .catch(() => null);
+    const turn: AnswerTurn = {
+      text,
+      channel: conversation.channel as InboundTurn['channel'],
+      userId: conversation.channelUserId,
+      providerMessageId: lastMessageId,
+    };
+    await this.answer(hotel, adapter, conversation.id, turn, inboundId, formSlots(form));
+  }
+
+  /** Never throws: a welcome that cannot be queued must not cost the guest their reply. */
+  private async sendWelcome(
+    hotel: Hotel,
+    reply: { hotelId: string; conversationId: string; channel: InboundTurn['channel'] },
+  ): Promise<boolean> {
+    const categories = await this.content?.welcomeCategories(hotel.id).catch((error: Error) => {
+      this.logger.warn(`Welcome categories failed for ${hotel.slug}: ${error.message}`);
+      return [];
+    });
+    const welcome = welcomeMessage(
+      hotel,
+      this.config ? (fileId, name) => this.config!.mediaUrl(fileId, name) : null,
+      categories ?? [],
+    );
+    if (!welcome) return false;
+    try {
+      await this.outbound.queue({ ...reply, text: welcome.text, payload: welcome.payload });
+      return true;
+    } catch (error) {
+      this.logger.warn(`Welcome not queued for ${hotel.slug}: ${(error as Error).message}`);
+      return false;
+    }
   }
 
   private async answer(
     hotel: Hotel,
     adapter: ChannelAdapter,
     conversationId: string,
-    turn: InboundTurn,
+    turn: AnswerTurn,
     inboundId: string,
+    bookingForm: BookingFormData | null,
+    /** The welcome step already showed "typing…" for this message. */
+    typingShown = false,
   ): Promise<void> {
     // `conversation` is re-read by the turn service, so a staff pause that
     // happened while this job was queued is honoured inside `run` too.
@@ -171,7 +378,7 @@ export class ChannelInboundService {
 
     // Not awaited: the guest sees "typing…" while the model works, and a
     // failure here must never delay or block the actual reply.
-    void this.showTyping(adapter, hotel, turn);
+    if (!typingShown) void this.showTyping(adapter, hotel, turn);
 
     const result = await this.turns.run({
       hotel,
@@ -180,6 +387,9 @@ export class ChannelInboundService {
       inboundMessageId: inboundId,
       locale: hotel.persona.defaultLocale,
       maxReplyChars: adapter.maxReplyChars,
+      supportsInteractive:
+        Boolean(adapter.interactive) && typeof adapter.sendInteractive === 'function',
+      bookingForm,
     });
 
     if (result.outboundMessageId) {
@@ -264,12 +474,64 @@ export class ChannelInboundService {
     });
 
     this.publish('message.created', hotel.id, conversation.id);
+    void this.corrections?.record(conversation, id, turn.text);
     if (conversation.status === 'opted_out') return;
     await this.conversations.setBotPaused(conversation.id, true);
     await this.conversations.setHandoff(conversation.id, { reason: `staff_${turn.channel}_app` });
     this.publish('conversation.updated', hotel.id, conversation.id);
     this.logger.log(
       `Staff replied in the ${turn.channel} app; bot paused for conversation ${conversation.id}`,
+    );
+  }
+
+  /**
+   * Resolves a tapped option into text the model can read.
+   * The raw tap is kept for the inbox; the resolved value is what the guest
+   * would have typed, so history and retrieval behave normally.
+   */
+  private async enrich(turn: InboundTurn): Promise<{
+    choice: { id: string; title: string; value: string; kind: string | null } | null;
+  }> {
+    if (!turn.choiceId) return { choice: null };
+
+    // Resolve against the message that was actually tapped, never against the
+    // model's latest proposal: an old message keeps its old meaning. Instagram
+    // taps carry no reply-to id, but its chips only show on the latest message,
+    // so the latest agent message that offered choices is the one tapped.
+    const referenced =
+      (turn.replyToProviderMessageId
+        ? await this.messages.findByProviderMessageId(turn.replyToProviderMessageId)
+        : null) ?? (await this.latestInteractiveReply(turn));
+    const stored = readStoredInteractive(referenced?.payload ?? null);
+    const option = stored.options.find((candidate) => candidate.id === turn.choiceId);
+    if (option) turn.text = option.value;
+
+    const value = option?.value ?? turn.text;
+    if (!value) return { choice: null };
+
+    return {
+      choice: {
+        id: turn.choiceId,
+        title: option?.title ?? value,
+        value,
+        kind: stored.kind,
+      },
+    };
+  }
+
+  /** The newest agent message in this guest's conversation that offered choices. */
+  private async latestInteractiveReply(turn: InboundTurn) {
+    const conversation = await this.conversations.findByChannelIdentity(
+      turn.hotelId,
+      turn.channel,
+      turn.userId,
+    );
+    if (!conversation) return null;
+    const recent = await this.messages.listByConversation(conversation.id, { take: 10 });
+    return (
+      recent.find(
+        (message) => message.role === 'agent' && readStoredInteractive(message.payload).kind,
+      ) ?? null
     );
   }
 
@@ -309,7 +571,13 @@ export class ChannelInboundService {
     }
   }
 
-  private async showTyping(adapter: ChannelAdapter, hotel: Hotel, turn: InboundTurn) {
+  private async showTyping(
+    adapter: ChannelAdapter,
+    hotel: Hotel,
+    turn: Pick<AnswerTurn, 'userId' | 'providerMessageId'>,
+  ) {
+    // No channel message to mark as read (e.g. a form with no earlier message).
+    if (!turn.providerMessageId) return;
     try {
       const target = await adapter.target(hotel, turn.userId);
       await adapter.showTyping(target, turn.providerMessageId);
@@ -354,6 +622,14 @@ export class ChannelInboundService {
     }
   }
 }
+
+/** What `answer()` needs from a turn; a form submission has no provider message. */
+/** How far back a booking form's typing indicator looks for the guest's message. */
+const TYPING_LOOKBACK_MS = 24 * 60 * 60 * 1000;
+
+type AnswerTurn = Pick<InboundTurn, 'text' | 'channel' | 'userId'> & {
+  providerMessageId: string | null;
+};
 
 function contactOf(turn: InboundTurn, hotel: Hotel): ConversationContact {
   return {

@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { InteractiveHeader, OutboundInteractive } from '../channels/channel.types';
+import type { OutboundRich } from '../channels/rich';
 import { ConfigService } from '../config/config.service';
 
 /**
@@ -22,6 +24,21 @@ export interface SendTextResult {
   providerMessageId: string | null;
 }
 
+export interface SendInteractiveInput {
+  phoneNumberId: string;
+  token: string;
+  to: string;
+  message: OutboundInteractive;
+}
+
+export interface SendRichInput {
+  phoneNumberId: string;
+  token: string;
+  to: string;
+  /** cards, image or document; text and links go through the other methods. */
+  message: Extract<OutboundRich, { kind: 'cards' | 'image' | 'video' | 'document' }>;
+}
+
 export interface TypingIndicatorInput {
   phoneNumberId: string;
   token: string;
@@ -31,6 +48,10 @@ export interface TypingIndicatorInput {
 
 export interface WhatsAppTransport {
   sendText(input: SendTextInput): Promise<SendTextResult>;
+  /** Sends one interactive message (buttons, list or CTA URL). */
+  sendInteractive(input: SendInteractiveInput): Promise<SendTextResult>;
+  /** Sends a catalogue carousel, photo or PDF. Optional: without it, text only. */
+  sendRich?(input: SendRichInput): Promise<SendTextResult>;
   /**
    * Shows the guest a typing indicator (and blue ticks on their message). Meta
    * clears it when our reply lands or after ~25 seconds, whichever comes first.
@@ -81,6 +102,157 @@ interface GraphSendResponse {
   };
 }
 
+/** Meta rejects a carousel card body of 160 characters or more. */
+export const WHATSAPP_CARD_BODY_MAX = 159;
+
+/**
+ * Graph API body for one catalogue message. Pure for the same reason as the
+ * interactive payload: a 160-character card body or a missing image header
+ * is a rejected send.
+ *
+ * The carousel is the raw interactive kind (no template approval). Its card
+ * images must be links: Meta rejects uploaded media ids there.
+ */
+export function buildRichPayload(
+  to: string,
+  message: SendRichInput['message'],
+): Record<string, unknown> {
+  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', to };
+  if (message.kind === 'image') {
+    return {
+      ...base,
+      type: 'image',
+      image: {
+        link: message.url,
+        ...(message.caption ? { caption: message.caption.slice(0, 1_024) } : {}),
+      },
+    };
+  }
+  if (message.kind === 'video') {
+    return {
+      ...base,
+      type: 'video',
+      video: {
+        link: message.url,
+        ...(message.caption ? { caption: message.caption.slice(0, 1_024) } : {}),
+      },
+    };
+  }
+  if (message.kind === 'document') {
+    return {
+      ...base,
+      type: 'document',
+      document: {
+        link: message.url,
+        filename: message.filename,
+        ...(message.caption ? { caption: message.caption.slice(0, 1_024) } : {}),
+      },
+    };
+  }
+  if (message.cards.length < 2 || message.cards.length > 10) {
+    throw new Error(`A WhatsApp carousel needs 2-10 cards, got ${message.cards.length}.`);
+  }
+  return {
+    ...base,
+    type: 'interactive',
+    interactive: {
+      type: 'carousel',
+      body: { text: message.body || 'Swipe to explore:' },
+      action: {
+        cards: message.cards.map((card, index) => ({
+          card_index: index,
+          type: 'BUTTON',
+          header: { type: 'image', image: { link: card.imageUrl } },
+          body: { text: cardBody(card.title, card.subtitle) },
+          action: {
+            buttons: [
+              {
+                type: 'quick_reply',
+                quick_reply: { id: card.id, title: message.buttonLabel.slice(0, 20) },
+              },
+            ],
+          },
+        })),
+      },
+    },
+  };
+}
+
+function cardBody(title: string, subtitle: string): string {
+  const text = subtitle ? `*${title}*\n${subtitle}` : `*${title}*`;
+  if (text.length <= WHATSAPP_CARD_BODY_MAX) return text;
+  return `${text.slice(0, WHATSAPP_CARD_BODY_MAX - 1).trimEnd()}…`;
+}
+
+/**
+ * Graph API body for one interactive message. Pure so the exact payload can be
+ * asserted without a network call: a wrong button count or row shape is a
+ * rejected send, not a cosmetic bug.
+ */
+export function buildInteractivePayload(
+  to: string,
+  message: OutboundInteractive,
+): Record<string, unknown> {
+  const base = { messaging_product: 'whatsapp', recipient_type: 'individual', to };
+
+  switch (message.kind) {
+    case 'buttons':
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'button',
+          ...(message.header ? { header: buttonHeader(message.header) } : {}),
+          body: { text: message.body },
+          action: {
+            buttons: message.options.map((option) => ({
+              type: 'reply',
+              reply: { id: option.id, title: option.title },
+            })),
+          },
+        },
+      };
+    case 'list':
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'list',
+          body: { text: message.body },
+          action: {
+            button: message.buttonLabel,
+            sections: [
+              {
+                rows: message.options.map((option) => ({
+                  id: option.id,
+                  title: option.title,
+                  ...(option.description ? { description: option.description } : {}),
+                })),
+              },
+            ],
+          },
+        },
+      };
+    case 'cta_url':
+      return {
+        ...base,
+        type: 'interactive',
+        interactive: {
+          type: 'cta_url',
+          body: { text: message.body },
+          action: {
+            name: 'cta_url',
+            parameters: { display_text: message.cta.label, url: message.cta.url },
+          },
+        },
+      };
+    default: {
+      const unreachable: never = message;
+      throw new Error(`Unsupported interactive kind: ${JSON.stringify(unreachable)}`);
+    }
+  }
+}
+
 @Injectable()
 export class CloudApiTransport implements WhatsAppTransport {
   private readonly logger = new Logger(CloudApiTransport.name);
@@ -88,24 +260,50 @@ export class CloudApiTransport implements WhatsAppTransport {
   constructor(private readonly config: ConfigService) {}
 
   async sendText(input: SendTextInput): Promise<SendTextResult> {
-    const url = `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`;
+    return this.post(
+      `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`,
+      input.token,
+      {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: input.to,
+        type: 'text',
+        // Preview URLs let a guest see the link target before tapping it.
+        text: { preview_url: false, body: input.body },
+      },
+    );
+  }
 
+  async sendInteractive(input: SendInteractiveInput): Promise<SendTextResult> {
+    return this.post(
+      `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`,
+      input.token,
+      buildInteractivePayload(input.to, input.message),
+    );
+  }
+
+  async sendRich(input: SendRichInput): Promise<SendTextResult> {
+    return this.post(
+      `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`,
+      input.token,
+      buildRichPayload(input.to, input.message),
+    );
+  }
+
+  private async post(
+    url: string,
+    token: string,
+    body: Record<string, unknown>,
+  ): Promise<SendTextResult> {
     let response: Response;
     try {
       response = await fetch(url, {
         method: 'POST',
         headers: {
-          authorization: `Bearer ${input.token}`,
+          authorization: `Bearer ${token}`,
           'content-type': 'application/json',
         },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          recipient_type: 'individual',
-          to: input.to,
-          type: 'text',
-          // Preview URLs let a guest see the link target before tapping it.
-          text: { preview_url: false, body: input.body },
-        }),
+        body: JSON.stringify(body),
         signal: AbortSignal.timeout(20_000),
       });
     } catch (error) {
@@ -157,4 +355,15 @@ export class CloudApiTransport implements WhatsAppTransport {
       );
     }
   }
+}
+
+/** Graph `interactive.header` for reply buttons: a linked photo, MP4 or PDF. */
+function buttonHeader(header: InteractiveHeader): Record<string, unknown> {
+  if (header.kind === 'document') {
+    return {
+      type: 'document',
+      document: { link: header.url, ...(header.filename ? { filename: header.filename } : {}) },
+    };
+  }
+  return { type: header.kind, [header.kind]: { link: header.url } };
 }

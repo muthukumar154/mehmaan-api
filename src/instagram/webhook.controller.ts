@@ -98,13 +98,14 @@ export class InstagramWebhookController {
         continue;
       }
 
-      const { created } = await this.events.recordOnce({
+      const { queue } = await this.events.recordOnce({
         provider: 'instagram',
         eventId: message.mid,
         hotelId: hotel.id,
         payload: { kind: message.kind, type: message.rawType, userId: message.userId },
       });
-      if (!created) {
+      // A redelivery of an event that never reached the queue goes through.
+      if (!queue) {
         duplicates += 1;
         continue;
       }

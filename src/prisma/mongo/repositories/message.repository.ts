@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Message, Prisma } from '../../../generated/prisma-mongo';
+import type { StoredInteractive } from '../../../channels/channel.types';
 import { mongoClient } from '../../mongo.client';
 
 /**
@@ -23,6 +24,33 @@ export class MessageRepository {
 
   findById(id: string): Promise<Message | null> {
     return this.client.message.findUnique({ where: { id } });
+  }
+
+  /** The conversation's most recent replies, newest first. */
+  recentOutbound(conversationId: string, take = 6): Promise<Message[]> {
+    return this.client.message.findMany({
+      where: { conversationId, direction: 'outbound' },
+      orderBy: { createdAt: 'desc' },
+      take,
+    });
+  }
+
+  /**
+   * The channel id of the guest's latest real message (not a booking-form
+   * submission) since `since`, or null. A form reply has no channel message of
+   * its own, so its typing indicator points at this one.
+   */
+  async latestInboundProviderId(conversationId: string, since: Date): Promise<string | null> {
+    const recent = await this.client.message.findMany({
+      where: { conversationId, direction: 'inbound', createdAt: { gte: since } },
+      orderBy: { createdAt: 'desc' },
+      take: 10,
+      select: { providerMessageId: true },
+    });
+    return (
+      recent.find((m) => m.providerMessageId && !m.providerMessageId.startsWith('form:'))
+        ?.providerMessageId ?? null
+    );
   }
 
   /**
@@ -54,6 +82,18 @@ export class MessageRepository {
       .then((result) => result.count);
   }
 
+  /** Agent replies across a hotel, newest first. Read-only; used by the QA export. */
+  listAgentRepliesForHotel(
+    hotelId: string,
+    params: { since: Date; take?: number },
+  ): Promise<Message[]> {
+    return this.client.message.findMany({
+      where: { hotelId, role: 'agent', createdAt: { gte: params.since } },
+      orderBy: { createdAt: 'desc' },
+      take: params.take ?? 500,
+    });
+  }
+
   listByConversation(
     conversationId: string,
     params: { take?: number; before?: Date } = {},
@@ -78,6 +118,11 @@ export class MessageRepository {
         OR: [{ providerMessageId }, { providerMessageIds: { has: providerMessageId } }],
       },
     });
+  }
+
+  /** Forgets delivered parts, before a different message is sent in their place. */
+  async resetParts(id: string): Promise<void> {
+    await this.client.message.update({ where: { id }, data: { providerMessageIds: [] } });
   }
 
   /** Records one delivered part of a split send; the list is the resume point. */
@@ -147,9 +192,14 @@ export class MessageRepository {
 
   /**
    * Records a successful send. The provider id is the key Meta later quotes in
-   * delivery callbacks, so it must be persisted immediately.
+   * delivery callbacks, so it must be persisted immediately. Interactive
+   * messages also keep what was offered, so a tap can be resolved against it.
    */
-  async markSent(id: string, providerMessageId: string | null): Promise<void> {
+  async markSent(
+    id: string,
+    providerMessageId: string | null,
+    interactive?: StoredInteractive | null,
+  ): Promise<void> {
     const message = await this.client.message.findUnique({ where: { id } });
     if (!message) return;
 
@@ -169,6 +219,7 @@ export class MessageRepository {
         ...(providerMessageId ? { providerMessageId } : {}),
         payload: {
           ...existing,
+          ...(interactive ? { interactive } : {}),
           ...(keepDelivery
             ? {}
             : {
@@ -178,7 +229,7 @@ export class MessageRepository {
                   providerMessageId,
                 },
               }),
-        },
+        } as Prisma.InputJsonValue,
       },
     });
   }

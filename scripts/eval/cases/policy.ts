@@ -44,12 +44,15 @@ export const policyCase = {
     assert(allowed(ownerA, 'kb:manage', HOTEL_A), 'owner manages KB');
     assert(allowed(ownerA, 'member:manage', HOTEL_A), 'owner manages members');
     assert(allowed(ownerA, 'conversation:reply', HOTEL_A), 'owner replies');
+    assert(allowed(ownerA, 'inquiry:manage', HOTEL_A), 'owner moves enquiries');
     assert(!allowed(ownerA, 'platform:manage', HOTEL_A), 'owner is not platform admin');
 
     // Staff: front-desk powers only.
     assert(allowed(staffA, 'conversation:reply', HOTEL_A), 'staff replies');
     assert(allowed(staffA, 'conversation:read', HOTEL_A), 'staff reads conversations');
     assert(allowed(staffA, 'lead:read', HOTEL_A), 'staff reads leads');
+    assert(allowed(staffA, 'inquiry:read', HOTEL_A), 'staff reads enquiries');
+    assert(!allowed(staffA, 'inquiry:manage', HOTEL_A), 'staff cannot move an enquiry');
     assert(!allowed(staffA, 'kb:manage', HOTEL_A), 'staff cannot manage KB');
     assert(!allowed(staffA, 'hotel:manage', HOTEL_A), 'staff cannot manage hotel');
     assert(!allowed(staffA, 'member:manage', HOTEL_A), 'staff cannot manage members');

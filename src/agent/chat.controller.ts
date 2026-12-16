@@ -2,7 +2,12 @@ import { Body, Controller, Param, Post, UseGuards } from '@nestjs/common';
 import { Public } from '../auth/decorators';
 import { ZodPipe } from '../common/zod.pipe';
 import { ChatRateLimitGuard } from './chat-rate-limit.guard';
-import { chatBodySchema, type ChatBody } from './reply.schema';
+import {
+  chatBodySchema,
+  chatBookingBodySchema,
+  type ChatBody,
+  type ChatBookingBody,
+} from './reply.schema';
 import { ReplyService } from './reply.service';
 
 /**
@@ -18,5 +23,16 @@ export class ChatController {
   @UseGuards(ChatRateLimitGuard)
   chat(@Param('slug') slug: string, @Body(new ZodPipe(chatBodySchema, 'body')) body: ChatBody) {
     return this.replies.handle({ hotelSlug: slug, ...body });
+  }
+
+  /** The booking form filled in inside the widget; answered like a chat message. */
+  @Post('booking')
+  @Public()
+  @UseGuards(ChatRateLimitGuard)
+  booking(
+    @Param('slug') slug: string,
+    @Body(new ZodPipe(chatBookingBodySchema, 'booking form')) body: ChatBookingBody,
+  ) {
+    return this.replies.handle({ hotelSlug: slug, message: '', ...body });
   }
 }

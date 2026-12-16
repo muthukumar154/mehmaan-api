@@ -83,6 +83,12 @@ const RAW_INDEXES: RawIndex[] = [
     unique: true,
     partialFilterExpression: { clientMessageId: { $type: 'string' } },
   },
+  {
+    // Hotel-wide reply listing for the QA export (scripts/qa/export-cases.ts).
+    collection: 'messages',
+    name: 'messages_hotelId_role_createdAt_idx',
+    key: { hotelId: 1, role: 1, createdAt: -1 },
+  },
 ];
 
 async function listIndexes(collection: string): Promise<ExistingIndex[]> {

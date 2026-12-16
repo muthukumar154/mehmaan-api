@@ -28,6 +28,7 @@ export class HotelSecretRepository {
       instagramTokenNeverExpires?: boolean | null;
       djuboApiKey?: string | null;
       djuboHotelId?: string | null;
+      djuboTaHotelId?: string | null;
     },
   ): Promise<HotelSecret> {
     return this.client.hotelSecret.upsert({

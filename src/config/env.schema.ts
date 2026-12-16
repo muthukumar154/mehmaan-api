@@ -9,7 +9,33 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
 
   APP_BASE_URL: z.string().optional(),
+  /** Where uploaded content files are kept (local disk storage). */
+  UPLOAD_DIR: z.string().optional(),
+  // Where uploaded files live: "local" (UPLOAD_DIR, the default) or "supabase"
+  // (Supabase Storage, shared by every machine that uses the same project).
+  STORAGE_DRIVER: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() || 'local')
+    .pipe(z.enum(['local', 'supabase'])),
+  // Supabase Storage: project URL, service-role key (server only, never the
+  // browser) and a private bucket. Files reach guests and Meta via /media.
+  SUPABASE_URL: z.string().optional(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
+  SUPABASE_STORAGE_BUCKET: z.string().optional(),
+  // Public URL of the dashboard. Enquiry emails link here; the API base is a
+  // different origin in production, so they cannot share one setting.
+  WEB_BASE_URL: z.string().optional(),
   CORS_ORIGIN: z.string().optional(),
+  // Public origin of the guest booking form (/book/<token>). Defaults to
+  // APP_BASE_URL, where WEB_PROXY forwards the page to the web app in dev.
+  BOOKING_PAGE_BASE_URL: z.string().optional(),
+  // "true" forwards /book and the Next.js assets to WEB_BASE_URL, so the
+  // booking page works on the API's public (ngrok) domain.
+  WEB_PROXY: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() === 'true'),
 
   BETTER_AUTH_SECRET: z.string().optional(),
   BETTER_AUTH_URL: z.string().optional(),
@@ -27,7 +53,29 @@ export const envSchema = z.object({
   EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
   EMBEDDING_PROVIDER: z.enum(['auto', 'openai', 'fake']).default('auto'),
 
+  // Knowledge base. Unset KB_MIN_SIMILARITY means 0.25 for real embeddings and
+  // 0 for the deterministic dev embedder, whose cosine scale is different.
+  KB_MIN_SIMILARITY: z.coerce.number().min(0).max(1).optional(),
+  KB_INGEST_WORKER_ENABLED: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() !== 'false'),
+  KB_ANSWER_CACHE_ENABLED: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() !== 'false'),
+  KB_CACHE_SIMILARITY: z.coerce.number().min(0.5).max(1).default(0.92),
+  KB_CACHE_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(14),
+
   HOTEL_CONFIG_ENCRYPTION_KEY: z.string().optional(),
+
+  // Outbound email (front-desk enquiry notifications). Missing values leave
+  // the queue intact rather than failing a guest turn.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(465),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().optional(),
 
   // WhatsApp Cloud API. The app secret signs webhooks and the verify token
   // answers Meta's subscription handshake; both are app-wide, not per hotel.
@@ -36,6 +84,7 @@ export const envSchema = z.object({
   WHATSAPP_VERIFY_TOKEN: z.string().optional(),
   WHATSAPP_API_VERSION: z.string().default('v21.0'),
   WHATSAPP_GRAPH_BASE: z.string().default('https://graph.facebook.com'),
+  DJUBO_BASE_URL: z.string().default('https://www.secure-booking-engine.com/djubo-direct'),
 
   // The Meta app ("adas") that owns WhatsApp and Instagram. Falls back to
   // WHATSAPP_APP_ID / WHATSAPP_APP_SECRET, which name the same app.
@@ -55,6 +104,22 @@ export const envSchema = z.object({
   LANGFUSE_PUBLIC_KEY: z.string().optional(),
   LANGFUSE_SECRET_KEY: z.string().optional(),
   LANGFUSE_BASE_URL: z.string().optional(),
+  // Tags every trace, since one Langfuse project holds all environments.
+  // Defaults to NODE_ENV. Langfuse allows lowercase letters, digits, - and _.
+  LANGFUSE_TRACING_ENVIRONMENT: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim().toLowerCase() || undefined)
+    .pipe(
+      z
+        .string()
+        .regex(/^(?!langfuse)[a-z0-9_-]{1,40}$/)
+        .optional(),
+    ),
+  // Share of guest turns traced, and share of eligible replies graded by the
+  // AI judge (one extra model call each; 0 turns it off).
+  LANGFUSE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(1),
+  LANGFUSE_JUDGE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
 });
 
 export type Env = z.infer<typeof envSchema>;

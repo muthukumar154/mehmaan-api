@@ -191,6 +191,43 @@ export class ConversationRepository {
     return { assignedTo: userId, assignedAt };
   }
 
+  /**
+   * Ends the current session. The bot gets the chat back and forgets it (the
+   * inline turns, context, facts and enquiry link); the full history stays in
+   * `messages` for staff. The guest's next message starts a new session.
+   */
+  async resolve(id: string, at: Date = new Date()): Promise<void> {
+    await this.client.conversation.update({
+      where: { id },
+      data: {
+        status: 'resolved',
+        resolvedAt: at,
+        botPaused: false,
+        assignedTo: null,
+        assignedAt: null,
+        handoff: { requestedAt: null, reason: null },
+        messages: { set: [] },
+        context: null,
+        facts: null,
+        inquiryId: null,
+      },
+    });
+  }
+
+  /**
+   * The guest wrote to a resolved chat: a new session begins. Updates the
+   * passed object too, so the caller's later checks see the active status.
+   */
+  async startSessionIfResolved(conversation: Conversation, at: Date = new Date()): Promise<void> {
+    if (conversation.status !== 'resolved') return;
+    await this.client.conversation.update({
+      where: { id: conversation.id },
+      data: { status: 'active', sessionStartedAt: at },
+    });
+    conversation.status = 'active';
+    conversation.sessionStartedAt = at;
+  }
+
   async clearHandoff(id: string): Promise<void> {
     await this.client.conversation.update({
       where: { id },

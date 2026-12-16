@@ -18,7 +18,7 @@ import { promptHidden } from './prompt';
  * (Instagram API with Unified Login).
  *
  *   pnpm ig:set-secret pilot-hotel [--account <username>] [--unsubscribe-legacy]
- *   pnpm ig:check pilot-hotel
+ *   pnpm ig:check pilot-hotel [--resubscribe]
  *
  * `set` asks for the access token at a hidden prompt (App Dashboard → Instagram
  * → API setup with Unified login → Generate access tokens). It finds the shared
@@ -31,7 +31,8 @@ import { promptHidden } from './prompt';
  * message ids differ between the two connections, so dedupe can't catch it.
  */
 
-const FIELDS = 'messages';
+// messaging_postbacks carries card button taps (Explore / Book now).
+const FIELDS = 'messages,messaging_postbacks';
 const REQUIRED_SCOPES = ['instagram_basic', 'instagram_manage_messages'];
 const LEGACY_BASE = 'https://graph.instagram.com';
 
@@ -131,7 +132,19 @@ async function main(): Promise<void> {
           credentials.token,
         )
       : { data: [] };
-    const fields = subscribed.data.flatMap((app) => app.subscribed_fields ?? []);
+    let fields = subscribed.data.flatMap((app) => app.subscribed_fields ?? []);
+    // --resubscribe adds any missing webhook field (e.g. postbacks for card taps).
+    const missingFields = FIELDS.split(',').filter((field) => !fields.includes(field));
+    if (info.valid && missingFields.length && hasFlag('resubscribe')) {
+      await graph(
+        'POST',
+        `${base}/${accountId}/subscribed_apps`,
+        { subscribed_fields: FIELDS },
+        credentials.token,
+      );
+      console.log(`resubscribed:     added ${missingFields.join(', ')}`);
+      fields = FIELDS.split(',');
+    }
     const own = accounts.find((candidate) => candidate.id === accountId);
 
     console.log(`hotel:            ${hotel.slug}`);

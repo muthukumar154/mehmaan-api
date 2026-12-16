@@ -22,6 +22,9 @@ model KnowledgeSource {
   externalKey String   @map("external_key")
   version     Int      @default(1)
   active      Boolean  @default(true)
+  /// processing | active | failed | superseded | removed (see sql/002).
+  status        String  @default("active")
+  failureReason String? @map("failure_reason")
   metadata    Json?
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @updatedAt @map("updated_at")
@@ -74,6 +77,8 @@ model KnowledgeAnswerCache {
   normalizedQuestion  String                      @map("normalized_question")
   embedding           Unsupported("vector(1536)")?
   answer              String
+  decision            Json?
+  hits                Int                         @default(0)
   contextFingerprint  String                      @map("context_fingerprint")
   expiresAt           DateTime                    @map("expires_at")
   createdAt           DateTime                    @default(now()) @map("created_at")
@@ -89,6 +94,8 @@ model KnowledgeIngestionJob {
   hotelId    String    @map("hotel_id")
   status     String    @default("pending")
   attempts   Int       @default(0)
+  maxAttempts   Int      @default(3) @map("max_attempts")
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at")
   leaseUntil DateTime? @map("lease_until")
   lastError  String?   @map("last_error")
   createdAt  DateTime  @default(now()) @map("created_at")

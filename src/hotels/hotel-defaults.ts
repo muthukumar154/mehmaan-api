@@ -30,8 +30,6 @@ export const HOTEL_DEFAULTS = {
     whatsappEnabled: false,
     whatsappDisplayName: null,
     whatsappPhoneNumberId: null,
-    flowEnabled: false,
-    flowId: null,
     instagramEnabled: false,
     instagramAccountId: null,
     instagramUsername: null,

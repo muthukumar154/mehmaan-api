@@ -31,6 +31,51 @@ export class ConfigService {
     return clean(this.env.APP_BASE_URL) ?? `http://localhost:${this.port}`;
   }
 
+  /** Local disk folder for uploaded content files (dev storage). */
+  get uploadDir(): string {
+    return clean(this.env.UPLOAD_DIR) ?? '.runtime/uploads';
+  }
+
+  get storageDriver(): 'local' | 'supabase' {
+    return this.env.STORAGE_DRIVER;
+  }
+
+  /** Null unless both the project URL and the service-role key are set. */
+  get supabaseStorage(): { url: string; serviceRoleKey: string; bucket: string } | null {
+    const url = clean(this.env.SUPABASE_URL)?.replace(/\/+$/, '');
+    const serviceRoleKey = clean(this.env.SUPABASE_SERVICE_ROLE_KEY);
+    if (!url || !serviceRoleKey) return null;
+    return {
+      url,
+      serviceRoleKey,
+      bucket: clean(this.env.SUPABASE_STORAGE_BUCKET) ?? 'mehmaan-media',
+    };
+  }
+
+  /** Public URL of an uploaded file, as guests and Meta fetch it. */
+  mediaUrl(fileId: string, name: string): string {
+    const base = this.appBaseUrl.replace(/\/+$/, '');
+    return `${base}/media/${fileId}/${encodeURIComponent(name)}`;
+  }
+
+  /**
+   * Where staff read the workspace. Falls back to the first allowed CORS origin,
+   * which is the web app in every environment we run, then to the local dev
+   * port. Never the API base: an enquiry email must not link to the API host.
+   */
+  get webBaseUrl(): string {
+    return clean(this.env.WEB_BASE_URL) ?? this.corsOrigins[0] ?? 'http://localhost:3001';
+  }
+
+  /** Origin guests open the booking form on; never a localhost the phone cannot reach. */
+  get bookingPageBaseUrl(): string {
+    return (clean(this.env.BOOKING_PAGE_BASE_URL) ?? this.appBaseUrl).replace(/\/+$/, '');
+  }
+
+  get webProxy(): boolean {
+    return this.env.WEB_PROXY;
+  }
+
   get corsOrigins(): string[] {
     return (clean(this.env.CORS_ORIGIN) ?? '')
       .split(',')
@@ -100,6 +145,27 @@ export class ConfigService {
     return this.env.EMBEDDING_PROVIDER;
   }
 
+  /** Explicit cosine floor for vector-only matches; null means provider default. */
+  get kbMinSimilarity(): number | null {
+    return this.env.KB_MIN_SIMILARITY ?? null;
+  }
+
+  get kbIngestWorkerEnabled(): boolean {
+    return this.env.KB_INGEST_WORKER_ENABLED;
+  }
+
+  get kbAnswerCacheEnabled(): boolean {
+    return this.env.KB_ANSWER_CACHE_ENABLED;
+  }
+
+  get kbCacheSimilarity(): number {
+    return this.env.KB_CACHE_SIMILARITY;
+  }
+
+  get kbCacheTtlDays(): number {
+    return this.env.KB_CACHE_TTL_DAYS;
+  }
+
   get openAiApiKey(): string | undefined {
     return clean(this.env.OPENAI_API_KEY);
   }
@@ -113,6 +179,29 @@ export class ConfigService {
     return clean(this.env.HOTEL_CONFIG_ENCRYPTION_KEY);
   }
 
+  // ── Email ────────────────────────────────────────────────────────────────
+  /** False when any of host/user/pass/from is missing; mail stays queued. */
+  get isSmtpConfigured(): boolean {
+    return Boolean(
+      clean(this.env.SMTP_HOST) &&
+      clean(this.env.SMTP_USER) &&
+      clean(this.env.SMTP_PASS) &&
+      clean(this.env.SMTP_FROM),
+    );
+  }
+
+  get smtp() {
+    return {
+      host: clean(this.env.SMTP_HOST) ?? '',
+      port: this.env.SMTP_PORT,
+      // Implicit TLS on 465, STARTTLS on 587.
+      secure: this.env.SMTP_PORT === 465,
+      user: clean(this.env.SMTP_USER) ?? '',
+      pass: clean(this.env.SMTP_PASS) ?? '',
+      from: clean(this.env.SMTP_FROM) ?? '',
+    };
+  }
+
   // ── WhatsApp ───────────────────────────────────────────────────────
   get whatsappAppSecret(): string | undefined {
     return clean(this.env.WHATSAPP_APP_SECRET);
@@ -124,6 +213,11 @@ export class ConfigService {
 
   get whatsappApiVersion(): string {
     return this.env.WHATSAPP_API_VERSION;
+  }
+
+  /** Djubo Direct API root; `/availability` is appended. */
+  get djuboBaseUrl(): string {
+    return this.env.DJUBO_BASE_URL.replace(/\/+$/, '');
   }
 
   get whatsappGraphBase(): string {
@@ -186,6 +280,18 @@ export class ConfigService {
 
   get langfuseBaseUrl(): string | undefined {
     return clean(this.env.LANGFUSE_BASE_URL);
+  }
+
+  get langfuseEnvironment(): string {
+    return this.env.LANGFUSE_TRACING_ENVIRONMENT ?? this.env.NODE_ENV;
+  }
+
+  get langfuseSampleRate(): number {
+    return this.env.LANGFUSE_SAMPLE_RATE;
+  }
+
+  get langfuseJudgeSampleRate(): number {
+    return this.env.LANGFUSE_JUDGE_SAMPLE_RATE;
   }
 
   private assertProductionConfig(): void {

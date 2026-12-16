@@ -1,0 +1,71 @@
+# Mehmaan: API + web app.
+#
+# The databases are not containers: MongoDB (Atlas) and the knowledge base
+# (Supabase Postgres) are reached through MONGODB_URL / KB_DATABASE_URL in
+# .env, exactly as in development.
+#
+# Expects mehmaan-web checked out next to this repository (../mehmaan-web).
+#
+#   docker compose up --build -d                      start both apps
+#   docker compose run --rm tools pnpm kb:apply-schema apply KB migrations (each deploy)
+#   docker compose run --rm tools pnpm kb:reindex      re-chunk after a chunker change
+#   docker compose logs -f api
+#
+# Browser-facing URLs (NEXT_PUBLIC_API_URL, WEB_BASE_URL, CORS_ORIGIN,
+# BETTER_AUTH_URL) must be the public addresses. The defaults below are for
+# running on this machine.
+
+name: mehmaan
+
+services:
+  api:
+    build:
+      context: .
+      target: runtime
+    image: mehmaan-api:local
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      UPLOAD_DIR: /data/uploads
+      # The web app is served on its own port; the API does not proxy /book.
+      WEB_PROXY: "false"
+    ports:
+      - "${API_PORT:-3000}:3000"
+    volumes:
+      - uploads:/data/uploads
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ../mehmaan-web
+      args:
+        # Baked into the browser bundle: the address the *browser* uses.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3000}
+        # Used by the web server itself (booking-page rewrite): the API by
+        # its service name on the compose network.
+        API_INTERNAL_URL: http://api:3000
+    image: mehmaan-web:local
+    ports:
+      - "${WEB_PORT:-3001}:3001"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # One-off scripts with the full toolchain; never started by `up`.
+  tools:
+    build:
+      context: .
+      target: build
+    image: mehmaan-api-tools:local
+    env_file: .env
+    profiles: ["tools"]
+    volumes:
+      - uploads:/data/uploads
+    environment:
+      UPLOAD_DIR: /data/uploads
+    command: ["pnpm", "kb:apply-schema"]
+
+volumes:
+  uploads:

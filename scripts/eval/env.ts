@@ -67,6 +67,9 @@ function main(): void {
   // deterministic assertion into a network call.
   process.env.LLM_PROVIDER = 'fake';
   process.env.EMBEDDING_PROVIDER = 'fake';
+  // Synthetic chats must never reach the Langfuse project.
+  process.env.LANGFUSE_PUBLIC_KEY = '';
+  process.env.LANGFUSE_SECRET_KEY = '';
 
   const override = process.env.EVAL_MONGODB_URL?.trim();
   if (override) {

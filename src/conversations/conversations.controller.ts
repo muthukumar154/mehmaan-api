@@ -12,7 +12,8 @@ import {
 } from '@nestjs/common';
 import { z } from 'zod';
 import type { Conversation, Hotel, Message } from '../generated/prisma-mongo';
-import { CurrentActor, CurrentHotel } from '../auth/current-user.decorator';
+import { CurrentActor, CurrentHotel, CurrentUser } from '../auth/current-user.decorator';
+import type { AuthenticatedUser } from '../auth/request-context';
 import { HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { AuditLogRepository } from '../prisma/mongo/repositories/ops.repository';
@@ -21,6 +22,7 @@ import { MessageRepository } from '../prisma/mongo/repositories/message.reposito
 import { MemberRepository } from '../prisma/mongo/repositories/organization.repository';
 import { isChannelName } from '../channels/channel.types';
 import { ChannelOutboundService } from '../channels/outbound.service';
+import { StaffCorrectionService } from '../conversation/staff-correction.service';
 import { RealtimeService } from '../realtime/realtime.service';
 
 /**
@@ -66,6 +68,7 @@ export class ConversationsController {
     private readonly outbound: ChannelOutboundService,
     private readonly audit: AuditLogRepository,
     @Optional() private readonly realtime?: RealtimeService,
+    @Optional() private readonly corrections?: StaffCorrectionService,
   ) {}
 
   @Get()
@@ -249,6 +252,8 @@ export class ConversationsController {
     this.changed(hotel, conversation.id);
 
     if (created) {
+      // Never throws, and staff do not wait for it.
+      void this.corrections?.record(conversation, messageId, parsed.data.text);
       await this.audit.record({
         hotelId: hotel.id,
         actorUserId: actor.userId,
@@ -268,10 +273,29 @@ export class ConversationsController {
   async resolve(
     @CurrentHotel() hotel: Hotel,
     @CurrentActor() actor: Actor,
+    @CurrentUser() user: AuthenticatedUser | undefined,
     @Param('id') id: string,
   ) {
     const conversation = await this.findConversation(hotel, id);
-    await this.conversations.clearHandoff(conversation.id);
+    // An opted-out guest stays opted out; there is no session to end.
+    if (conversation.status === 'opted_out') {
+      throw new ConflictException({ code: 'opted_out', message: 'This guest opted out.' });
+    }
+    if (conversation.status === 'resolved') return { resolved: true };
+
+    const resolvedAt = new Date();
+    await this.conversations.resolve(conversation.id, resolvedAt);
+    // A divider in the staff thread; never sent, never part of the bot's memory.
+    await this.messages.create({
+      hotelId: hotel.id,
+      conversationId: conversation.id,
+      direction: 'internal',
+      role: 'system',
+      type: 'resolved',
+      text: 'Chat resolved',
+      payload: { resolvedBy: actor.userId, name: user?.name ?? null },
+      createdAt: resolvedAt,
+    });
 
     await this.audit.record({
       hotelId: hotel.id,

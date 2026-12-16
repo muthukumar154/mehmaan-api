@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { OutboundInteractive } from '../channels/channel.types';
+import type { OutboundRich } from '../channels/rich';
 import { ConfigService } from '../config/config.service';
 
 /**
@@ -25,11 +27,85 @@ export interface InstagramProfile {
 
 export interface InstagramTransport {
   sendText(call: InstagramCall, body: string): Promise<string | null>;
+  /** Quick replies or a link button; see instagramMessagePayload. */
+  sendInteractive(call: InstagramCall, message: OutboundInteractive): Promise<string | null>;
+  /** Catalogue cards or a photo. Optional: without it, text only. */
+  sendRich?(call: InstagramCall, message: InstagramRichMessage): Promise<string | null>;
   senderAction(call: InstagramCall, action: 'mark_seen' | 'typing_on'): Promise<void>;
   profile(call: InstagramCall): Promise<InstagramProfile | null>;
 }
 
 export const INSTAGRAM_TRANSPORT = Symbol('INSTAGRAM_TRANSPORT');
+
+/**
+ * The Graph `message` object for a planned interactive reply.
+ *
+ * - choices → text with quick-reply chips; the chip payload is the option id,
+ *   echoed back as `message.quick_reply.payload` when the guest taps it
+ * - link → a button template with one web_url button
+ *
+ * Lists do not exist on Instagram; the channel limits make the
+ * planner never produce them, so reaching one here is a bug.
+ */
+export function instagramMessagePayload(message: OutboundInteractive): Record<string, unknown> {
+  switch (message.kind) {
+    case 'buttons':
+      return {
+        text: message.body,
+        quick_replies: message.options.map((option) => ({
+          content_type: 'text',
+          title: option.title,
+          payload: option.id,
+        })),
+      };
+    case 'cta_url':
+      return {
+        attachment: {
+          type: 'template',
+          payload: {
+            template_type: 'button',
+            text: message.body,
+            buttons: [{ type: 'web_url', url: message.cta.url, title: message.cta.label }],
+          },
+        },
+      };
+    default:
+      throw new Error(`Instagram cannot send a ${message.kind} message.`);
+  }
+}
+
+export type InstagramRichMessage = Extract<OutboundRich, { kind: 'cards' | 'image' | 'video' }>;
+
+/**
+ * The Graph `message` object for catalogue cards or a photo.
+ *
+ * Cards are a generic template (up to 10 elements, swipeable). Each element's
+ * postback button carries the card id, which comes back as `postback.payload`
+ * when tapped. Generic templates carry no body text; the intro is sent as a
+ * text message before them.
+ */
+export function instagramRichPayload(message: InstagramRichMessage): Record<string, unknown> {
+  if (message.kind === 'image' || message.kind === 'video') {
+    return { attachment: { type: message.kind, payload: { url: message.url } } };
+  }
+  if (!message.cards.length || message.cards.length > 10) {
+    throw new Error(`An Instagram generic template needs 1-10 cards, got ${message.cards.length}.`);
+  }
+  return {
+    attachment: {
+      type: 'template',
+      payload: {
+        template_type: 'generic',
+        elements: message.cards.map((card) => ({
+          title: card.title,
+          ...(card.subtitle ? { subtitle: card.subtitle } : {}),
+          image_url: card.imageUrl,
+          buttons: [{ type: 'postback', title: message.buttonLabel, payload: card.id }],
+        })),
+      },
+    },
+  };
+}
 
 /** Meta error codes we treat as permanent on Instagram. */
 const PERMANENT_META_CODES = new Set([
@@ -75,6 +151,22 @@ export class CloudInstagramTransport implements InstagramTransport {
     const payload = await this.request('POST', `${call.accountId}/messages`, call.token, {
       recipient: { id: call.to },
       message: { text: body },
+    });
+    return payload.message_id ?? null;
+  }
+
+  async sendInteractive(call: InstagramCall, message: OutboundInteractive): Promise<string | null> {
+    const payload = await this.request('POST', `${call.accountId}/messages`, call.token, {
+      recipient: { id: call.to },
+      message: instagramMessagePayload(message),
+    });
+    return payload.message_id ?? null;
+  }
+
+  async sendRich(call: InstagramCall, message: InstagramRichMessage): Promise<string | null> {
+    const payload = await this.request('POST', `${call.accountId}/messages`, call.token, {
+      recipient: { id: call.to },
+      message: instagramRichPayload(message),
     });
     return payload.message_id ?? null;
   }

@@ -14,6 +14,7 @@ import { ConversationTurnService } from '../../../src/conversation/turn.service'
 import { ConversationsController } from '../../../src/conversations/conversations.controller';
 import { ConversationRepository } from '../../../src/prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.repository';
+import { InquiryRepository } from '../../../src/prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
 import {
@@ -25,7 +26,10 @@ import {
   KnowledgeGapRepository,
   WebhookEventRepository,
 } from '../../../src/prisma/mongo/repositories/ops.repository';
-import { OutboxJobRepository } from '../../../src/prisma/mongo/repositories/outbox.repository';
+import {
+  EmailOutboxRepository,
+  OutboxJobRepository,
+} from '../../../src/prisma/mongo/repositories/outbox.repository';
 import type { HotelSecretService } from '../../../src/hotels/hotel-secret.service';
 import { WindowClosedError } from '../../../src/jobs/errors';
 import { mongoClient } from '../../../src/prisma/mongo.client';
@@ -33,6 +37,8 @@ import { ChannelAdapterRegistry } from '../../../src/channels/adapter.registry';
 import { ChannelInboundService } from '../../../src/channels/inbound.service';
 import { ChannelOutboundService } from '../../../src/channels/outbound.service';
 import { ChannelSendService } from '../../../src/channels/send.service';
+import { BookingService } from '../../../src/booking/booking.service';
+import { MailService } from '../../../src/mail/mail.service';
 import { WhatsAppChannelAdapter } from '../../../src/whatsapp/adapter';
 import {
   WHATSAPP_SEND_JOB,
@@ -41,6 +47,7 @@ import {
   type InboundJobPayload,
 } from '../../../src/whatsapp/jobs';
 import type {
+  SendInteractiveInput,
   SendTextInput,
   SendTextResult,
   TypingIndicatorInput,
@@ -59,10 +66,17 @@ import { assert, assertEqual } from '../assert';
 
 class FakeTransport implements WhatsAppTransport {
   readonly sent: Array<SendTextInput & { providerMessageId: string }> = [];
+  readonly interactive: Array<SendInteractiveInput & { providerMessageId: string }> = [];
 
   sendText(input: SendTextInput): Promise<SendTextResult> {
     const providerMessageId = `wamid.fake.${this.sent.length + 1}`;
     this.sent.push({ ...input, providerMessageId });
+    return Promise.resolve({ providerMessageId });
+  }
+
+  sendInteractive(input: SendInteractiveInput): Promise<SendTextResult> {
+    const providerMessageId = `wamid.fake.i${this.interactive.length + 1}`;
+    this.interactive.push({ ...input, providerMessageId });
     return Promise.resolve({ providerMessageId });
   }
 
@@ -95,8 +109,6 @@ const HOTEL_DEFAULTS = {
     whatsappEnabled: true,
     whatsappDisplayName: 'Asha',
     whatsappPhoneNumberId: 'pnid-eval',
-    flowEnabled: false,
-    flowId: null,
   },
   address: {
     line1: null,
@@ -131,6 +143,8 @@ function inbound(
     mediaId: kind === 'media' ? 'media-1' : null,
     contactName: 'Eval Guest',
     rawType: kind,
+    choiceId: null,
+    replyToProviderMessageId: null,
   };
 }
 
@@ -161,7 +175,18 @@ export const whatsappFlowCase = {
     const audit = new AuditLogRepository();
     const jobs = new OutboxJobRepository();
 
-    const turns = new ConversationTurnService(conversations, messages, retrieval, models);
+    const turns = new ConversationTurnService(
+      conversations,
+      messages,
+      retrieval,
+      models,
+      new BookingService(
+        new InquiryRepository(),
+        conversations,
+        leads,
+        new MailService(config, new EmailOutboxRepository()),
+      ),
+    );
     const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const transport = new FakeTransport();
     // Credentials are provisioned and decrypted elsewhere; the eval only needs
@@ -273,6 +298,7 @@ export const whatsappFlowCase = {
         `breakfast answer sent: ${transport.sent[0].body}`,
       );
       assertEqual(transport.sent[0].to, waId, 'sent to the guest id');
+      assertEqual(transport.typing.length, 1, 'typing shown once on a first question');
 
       const agentMessage = stored.find((message) => message.role === 'agent');
       const sentMessage = await messages.findById(agentMessage!.id);
@@ -403,10 +429,15 @@ export const whatsappFlowCase = {
         'staff message delivered through the outbox',
       );
 
-      const resolved = await controller.resolve(hotel, actor, conversation.id);
+      const resolved = await controller.resolve(
+        hotel,
+        actor,
+        { id: 'eval-user', email: 'staff@eval.local', name: 'Eval Staff' },
+        conversation.id,
+      );
       assertEqual(resolved.resolved, true, 'conversation resolved');
       const afterResolve = await conversations.findById(conversation.id);
-      assertEqual(afterResolve?.status, 'active', 'bot conversation active again');
+      assertEqual(afterResolve?.status, 'resolved', 'conversation resolved');
       assertEqual(afterResolve?.botPaused, false, 'bot un-paused by resolve');
       assertEqual(afterResolve?.handoff?.requestedAt ?? null, null, 'handoff cleared');
 

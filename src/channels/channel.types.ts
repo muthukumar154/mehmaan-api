@@ -1,4 +1,5 @@
 import type { Hotel } from '../generated/prisma-mongo';
+import type { OutboundRich, RichLimits } from './rich';
 
 /**
  * Contract between the shared conversation pipeline and a messaging channel.
@@ -49,6 +50,10 @@ export interface InboundTurn {
   /** Only channels keyed on a phone number know it. */
   phone: string | null;
   rawType: string;
+  /** Id of the interactive option the guest tapped, if any. */
+  choiceId: string | null;
+  /** Provider id of the message being replied to (`context.id`). */
+  replyToProviderMessageId: string | null;
 }
 
 export interface ChannelTarget {
@@ -63,12 +68,64 @@ export interface ChannelProfile {
   username: string | null;
 }
 
+/** One guest-facing choice. `value` is the message the guest would have typed. */
+export interface InteractiveOption {
+  id: string;
+  title: string;
+  value: string;
+  description?: string | null;
+}
+
+/** Per-channel limits for interactive messages. */
+export interface InteractiveLimits {
+  bodyChars: number;
+  maxButtons: number;
+  buttonTitleChars: number;
+  maxRows: number;
+  rowTitleChars: number;
+  rowDescriptionChars: number;
+  listButtonChars: number;
+  ctaLabelChars: number;
+  /** Longest body a link button may carry, when stricter than bodyChars (Instagram). */
+  ctaBodyChars?: number;
+  /** True when reply buttons can carry a photo/video/PDF header (WhatsApp). */
+  buttonHeader?: boolean;
+}
+
+export interface InteractiveHeader {
+  kind: 'image' | 'video' | 'document';
+  url: string;
+  filename?: string | null;
+}
+
+/** A planned interactive message, independent of the provider payload. */
+export type OutboundInteractive =
+  | {
+      kind: 'buttons';
+      body: string;
+      options: InteractiveOption[];
+      /** A photo, MP4 or PDF above the buttons (WhatsApp only; see `buttonHeader`). */
+      header?: InteractiveHeader | null;
+    }
+  | { kind: 'list'; body: string; buttonLabel: string; options: InteractiveOption[] }
+  | { kind: 'cta_url'; body: string; cta: { label: string; url: string } };
+
+/** What was actually offered, stored in the outbound message payload. */
+export interface StoredInteractive {
+  /** `cards` is a catalogue carousel; its options resolve taps like buttons. */
+  kind: OutboundInteractive['kind'] | 'cards';
+  options?: InteractiveOption[];
+  cta?: { label: string; url: string };
+}
+
 export interface ChannelAdapter {
   readonly channel: ChannelName;
   /** Hard limit of one provider message; longer bodies are split. */
   readonly maxTextLength: number;
   /** Soft limit passed to the model, or null for the default prompt. */
   readonly maxReplyChars: number | null;
+  /** Present when the channel can render choices; absent means text only. */
+  readonly interactive?: InteractiveLimits | null;
 
   /**
    * Sending identity for a hotel. Throws PermanentJobError when the hotel has
@@ -78,6 +135,15 @@ export interface ChannelAdapter {
 
   /** Returns the provider message id. Throws on failure. */
   sendText(target: ChannelTarget, body: string): Promise<string | null>;
+
+  /** Optional: channels without it always get the text fallback. */
+  sendInteractive?(target: ChannelTarget, message: OutboundInteractive): Promise<string | null>;
+
+  /** Present when the channel can show catalogue cards, photos or PDFs. */
+  readonly rich?: RichLimits | null;
+
+  /** Sends one planned rich message (cards, image, document). Text and links use the other methods. */
+  sendRich?(target: ChannelTarget, message: OutboundRich): Promise<string | null>;
 
   /** Read receipt + typing indicator for the message being answered. */
   showTyping(target: ChannelTarget, providerMessageId: string): Promise<void>;

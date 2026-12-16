@@ -9,6 +9,10 @@
  */
 import { spawnSync } from 'node:child_process';
 
+// Import side effect: loads .env and repoints MONGODB_URL at the eval database
+// before any Prisma client or child process reads it. Without this, `db push`
+// and the raw-index script would target the real app database.
+import './env';
 import { evalMongoTarget } from './env';
 
 function run(command: string): void {

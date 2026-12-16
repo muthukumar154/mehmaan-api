@@ -11,6 +11,7 @@ import { ConversationTurnService } from '../../../src/conversation/turn.service'
 import { ConversationsController } from '../../../src/conversations/conversations.controller';
 import { ConversationRepository } from '../../../src/prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.repository';
+import { InquiryRepository } from '../../../src/prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
 import {
@@ -22,7 +23,10 @@ import {
   KnowledgeGapRepository,
   WebhookEventRepository,
 } from '../../../src/prisma/mongo/repositories/ops.repository';
-import { OutboxJobRepository } from '../../../src/prisma/mongo/repositories/outbox.repository';
+import {
+  EmailOutboxRepository,
+  OutboxJobRepository,
+} from '../../../src/prisma/mongo/repositories/outbox.repository';
 import { HotelSecretService } from '../../../src/hotels/hotel-secret.service';
 import { HotelSecretRepository } from '../../../src/prisma/mongo/repositories/hotel-secret.repository';
 import { InstagramTokenExpiryService } from '../../../src/instagram/token-expiry.service';
@@ -33,16 +37,21 @@ import { ChannelInboundService } from '../../../src/channels/inbound.service';
 import { ChannelOutboundService } from '../../../src/channels/outbound.service';
 import { ChannelSendService } from '../../../src/channels/send.service';
 import { sendJobSchema } from '../../../src/channels/jobs';
+import { BookingService } from '../../../src/booking/booking.service';
+import { MailService } from '../../../src/mail/mail.service';
 import { InstagramChannelAdapter } from '../../../src/instagram/adapter';
 import {
   INSTAGRAM_SEND_JOB,
   instagramToInboundTurn,
   type InstagramInboundJobPayload,
 } from '../../../src/instagram/jobs';
-import type {
-  InstagramCall,
-  InstagramProfile,
-  InstagramTransport,
+import type { OutboundInteractive } from '../../../src/channels/channel.types';
+import {
+  InstagramApiError,
+  instagramMessagePayload,
+  type InstagramCall,
+  type InstagramProfile,
+  type InstagramTransport,
 } from '../../../src/instagram/transport';
 import { assert, assertEqual } from '../assert';
 
@@ -52,7 +61,14 @@ import { assert, assertEqual } from '../assert';
  */
 
 class FakeInstagramTransport implements InstagramTransport {
-  readonly sent: Array<{ to: string; body: string; mid: string }> = [];
+  readonly sent: Array<{
+    to: string;
+    body: string;
+    mid: string;
+    interactive?: OutboundInteractive;
+  }> = [];
+  /** Reject the next interactive send with this Graph error code (then clear). */
+  rejectInteractive: number | null = null;
   readonly actions: string[] = [];
   /** Fail the send with this 1-based index once (a network blip). */
   failOnSend: number | null = null;
@@ -66,6 +82,19 @@ class FakeInstagramTransport implements InstagramTransport {
     }
     const mid = `mid.fake.${this.sent.length + 1}`;
     this.sent.push({ to: call.to, body, mid });
+    return Promise.resolve(mid);
+  }
+
+  sendInteractive(call: InstagramCall, message: OutboundInteractive): Promise<string | null> {
+    if (this.rejectInteractive !== null) {
+      const code = this.rejectInteractive;
+      this.rejectInteractive = null;
+      return Promise.reject(new InstagramApiError('Invalid parameter', 400, code));
+    }
+    // Same shape the real transport would post; throws for kinds Instagram lacks.
+    instagramMessagePayload(message);
+    const mid = `mid.fake.${this.sent.length + 1}`;
+    this.sent.push({ to: call.to, body: message.body, mid, interactive: message });
     return Promise.resolve(mid);
   }
 
@@ -134,7 +163,18 @@ export const instagramFlowCase = {
     const leads = new LeadRepository();
     const jobs = new OutboxJobRepository();
 
-    const turns = new ConversationTurnService(conversations, messages, retrieval, models);
+    const turns = new ConversationTurnService(
+      conversations,
+      messages,
+      retrieval,
+      models,
+      new BookingService(
+        new InquiryRepository(),
+        conversations,
+        leads,
+        new MailService(config, new EmailOutboxRepository()),
+      ),
+    );
     const outbound = new ChannelOutboundService(messages, conversations, jobs);
     const transport = new FakeInstagramTransport();
     const secrets = {
@@ -182,8 +222,6 @@ export const instagramFlowCase = {
         whatsappEnabled: false,
         whatsappDisplayName: null,
         whatsappPhoneNumberId: null,
-        flowEnabled: false,
-        flowId: null,
         instagramEnabled: true,
         instagramAccountId: accountId,
         instagramUsername: 'eval.hotel',
@@ -311,6 +349,12 @@ export const instagramFlowCase = {
       await handle(dm(longParts[2].mid, 'echo', longParts[2].body));
       current = await conversations.findById(conversation.id);
       assertEqual(current?.botPaused, false, 'echo of a split part ignored');
+
+      // ── A later question from a known guest shows typing too ──────────
+      transport.actions.length = 0;
+      await handle(dm(`mid.${stamp}.later`, 'text', 'When is the pool open?'));
+      await deliverAll();
+      assertEqual(transport.actions.join(','), 'mark_seen,typing_on', 'typing on a later question');
 
       // ── Staff typing in the Instagram app pauses the bot ───────────────
       await handle(dm(`mid.${stamp}.staff`, 'echo', 'Hi, Riya here from the front desk!'));

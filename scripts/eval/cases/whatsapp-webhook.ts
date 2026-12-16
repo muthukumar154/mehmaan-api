@@ -48,6 +48,7 @@ const BODY = JSON.stringify({
                 id: 'wamid.list',
                 timestamp: '1764745202',
                 type: 'interactive',
+                context: { id: 'wamid.out.buttons' },
                 interactive: {
                   type: 'list_reply',
                   list_reply: { id: 'deluxe', title: 'Deluxe room' },
@@ -135,6 +136,7 @@ export const whatsappWebhookCase = {
     assertEqual(text.kind, 'text', 'text kind');
     assertEqual(text.text, 'What time is breakfast?', 'text body');
     assertEqual(text.contactName, 'Riya', 'contact name');
+    assertEqual(text.replyToProviderMessageId, null, 'text has no reply context');
     assertEqual(
       text.receivedAt.toISOString(),
       new Date(1764745200_000).toISOString(),
@@ -143,8 +145,11 @@ export const whatsappWebhookCase = {
 
     assertEqual(button.kind, 'text', 'quick reply is text');
     assertEqual(button.text, 'Yes, book it', 'quick reply title used');
+    assertEqual(button.choiceId, 'book', 'quick reply payload kept');
     assertEqual(list.kind, 'text', 'list reply is text');
     assertEqual(list.text, 'Deluxe room', 'list reply title used');
+    assertEqual(list.choiceId, 'deluxe', 'list reply id kept');
+    assertEqual(list.replyToProviderMessageId, 'wamid.out.buttons', 'reply context kept');
     assertEqual(media.kind, 'media', 'image is media');
     assertEqual(media.mediaType, 'image', 'media type kept');
     assertEqual(media.mediaId, 'media-1', 'media id kept');

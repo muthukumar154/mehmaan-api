@@ -13,6 +13,11 @@ import { mongoClient } from '../../mongo.client';
  * Webhook idempotency. Meta retries aggressively, so the (provider, eventId)
  * unique index is the guard: a duplicate delivery returns `created: false`
  * and the caller acks without reprocessing.
+ *
+ * `queue` is what the caller acts on: true for a new event, and also for a
+ * redelivery of one that was recorded but never processed (the process died
+ * between recording and enqueueing). Re-enqueueing is safe because jobs are
+ * idempotent by key, so a job that does exist is not created twice.
  */
 @Injectable()
 export class WebhookEventRepository {
@@ -23,7 +28,7 @@ export class WebhookEventRepository {
     eventId: string;
     hotelId?: string | null;
     payload?: Prisma.InputJsonValue;
-  }): Promise<{ event: WebhookEvent; created: boolean }> {
+  }): Promise<{ event: WebhookEvent; created: boolean; queue: boolean }> {
     try {
       const event = await this.client.webhookEvent.create({
         data: {
@@ -34,13 +39,15 @@ export class WebhookEventRepository {
           payload: input.payload,
         },
       });
-      return { event, created: true };
+      return { event, created: true, queue: true };
     } catch (error) {
       if (isUniqueViolation(error)) {
         const existing = await this.client.webhookEvent.findUnique({
           where: { provider_eventId: { provider: input.provider, eventId: input.eventId } },
         });
-        if (existing) return { event: existing, created: false };
+        if (existing) {
+          return { event: existing, created: false, queue: existing.status === 'received' };
+        }
       }
       throw error;
     }
@@ -92,6 +99,16 @@ export class KnowledgeGapRepository {
     hash: string;
     conversationId?: string | null;
   }): Promise<KnowledgeGap> {
+    const now = new Date();
+    const existing = await this.client.knowledgeGap.findUnique({
+      where: { hotelId_hash: { hotelId: input.hotelId, hash: input.hash } },
+      select: { status: true },
+    });
+    // The bot could not answer even though staff answered this question: the
+    // answer did not help. Reopen it for review; the published answer stays
+    // live meanwhile, and its text is kept as the draft to improve.
+    const reasked = existing?.status === 'answered';
+
     return this.client.knowledgeGap.upsert({
       where: { hotelId_hash: { hotelId: input.hotelId, hash: input.hash } },
       create: {
@@ -104,8 +121,9 @@ export class KnowledgeGapRepository {
       },
       update: {
         occurrences: { increment: 1 },
-        lastAskedAt: new Date(),
+        lastAskedAt: now,
         question: input.question,
+        ...(reasked ? { status: 'open', reaskedAt: now } : {}),
       },
     });
   }
@@ -133,10 +151,27 @@ export class KnowledgeGapRepository {
     await this.client.knowledgeGap.update({ where: { id }, data: { status: 'dismissed' } });
   }
 
-  async markAnswered(id: string, resolvedSourceId: string): Promise<void> {
+  async markAnswered(
+    id: string,
+    resolvedSourceId: string,
+    answer?: { text: string; by: string | null },
+  ): Promise<void> {
     await this.client.knowledgeGap.update({
       where: { id },
-      data: { status: 'answered', resolvedSourceId },
+      data: {
+        status: 'answered',
+        resolvedSourceId,
+        reaskedAt: null,
+        ...(answer ? { answer: answer.text, answeredBy: answer.by, answeredAt: new Date() } : {}),
+      },
+    });
+  }
+
+  /** Back to the open list; the answer text is kept as a draft. */
+  async reopen(id: string): Promise<void> {
+    await this.client.knowledgeGap.update({
+      where: { id },
+      data: { status: 'open', resolvedSourceId: null },
     });
   }
 }

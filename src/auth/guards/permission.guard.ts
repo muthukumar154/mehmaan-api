@@ -72,22 +72,20 @@ export class PermissionGuard implements CanActivate {
     // Authenticated but no specific permission required (e.g. GET /api/me).
     if (!required) return true;
 
-    if (required === 'platform:manage') {
-      if (!actor.platformAdmin) throw new ForbiddenException('Platform administrators only.');
-      return true;
-    }
-
     const scoped = this.reflector.getAllAndOverride<boolean>(HOTEL_SCOPED_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
 
-    if (scoped) {
-      const slug = readHotelSlug(request);
-      if (!slug) throw new BadRequestException('Hotel slug is required for this route.');
+    if (required === 'platform:manage') {
+      if (!actor.platformAdmin) throw new ForbiddenException('Platform administrators only.');
+      // Platform routes may still act on one hotel (e.g. /api/admin/hotels/:slug).
+      if (scoped) request.hotel = await this.resolveHotel(request);
+      return true;
+    }
 
-      const hotel = await this.hotels.findBySlug(slug);
-      if (!hotel) throw new NotFoundException('Hotel not found.');
+    if (scoped) {
+      const hotel = await this.resolveHotel(request);
 
       if (!actorCan(actor, required, hotel.id)) {
         throw new ForbiddenException(`Missing permission: ${required}.`);
@@ -104,6 +102,14 @@ export class PermissionGuard implements CanActivate {
     );
     if (!allowedSomewhere) throw new ForbiddenException(`Missing permission: ${required}.`);
     return true;
+  }
+
+  private async resolveHotel(request: Request) {
+    const slug = readHotelSlug(request);
+    if (!slug) throw new BadRequestException('Hotel slug is required for this route.');
+    const hotel = await this.hotels.findBySlug(slug);
+    if (!hotel) throw new NotFoundException('Hotel not found.');
+    return hotel;
   }
 }
 

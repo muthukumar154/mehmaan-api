@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
+import { observe } from '../observability/tracing';
 import { fakeCompletion } from './fake-model';
 import { fetchJson, withRetry } from './resilience';
 
@@ -27,9 +28,15 @@ export interface CompletionRequest {
   json?: boolean;
   maxTokens?: number;
   temperature?: number;
+  /**
+   * Groups requests that share a long, stable system-prompt prefix so the
+   * provider can reuse its prompt cache. OpenAI only; others ignore it.
+   */
+  cacheKey?: string;
 }
 
-export type ModelProvider = 'openai' | 'gemini' | 'fake';
+/** `none` marks a reply produced without any model (e.g. the input guard). */
+export type ModelProvider = 'openai' | 'gemini' | 'fake' | 'none';
 
 export interface CompletionResult {
   text: string;
@@ -38,7 +45,8 @@ export interface CompletionResult {
   latencyMs: number;
   /** How many providers were tried before this one succeeded. */
   fallbacks: number;
-  usage?: { input: number; output: number };
+  /** `cached` is the part of `input` served from the provider's prompt cache. */
+  usage?: { input: number; output: number; cached?: number };
 }
 
 const OPENAI_URL = 'https://api.openai.com/v1/chat/completions';
@@ -49,15 +57,50 @@ const DEFAULT_MODELS: Record<'openai' | 'gemini', string> = {
   gemini: 'gemini-2.5-flash',
 };
 
+/**
+ * OpenAI reasoning models (gpt-5 family, o-series) accept only the default
+ * temperature and spend completion tokens on reasoning first. They get no
+ * temperature and the smallest reasoning effort, the same intent as Gemini's
+ * thinkingBudget 0: the hot path wants a reply, not a reasoning trace.
+ */
+export function openAiModelOptions(model: string, temperature: number): Record<string, unknown> {
+  const name = model.toLowerCase();
+  // gpt-5, gpt-5-mini, gpt-5-nano: 'minimal'. gpt-5.1 and later dropped
+  // 'minimal' for 'none' (no reasoning at all).
+  if (/^gpt-5(?:-|$)/.test(name)) return { reasoning_effort: 'minimal' };
+  if (/^gpt-5\.\d/.test(name)) return { reasoning_effort: 'none' };
+  if (/^o\d/.test(name)) return { reasoning_effort: 'low' };
+  return { temperature };
+}
+
+/**
+ * LLM_MODEL names one provider's model. The other provider in the failover
+ * chain uses its own default instead of a name it cannot serve.
+ */
+export function modelFor(provider: 'openai' | 'gemini', configured: string | undefined): string {
+  const name = configured?.trim();
+  if (!name) return DEFAULT_MODELS[provider];
+  const isGemini = /^(models\/)?gemini/i.test(name);
+  return (provider === 'gemini') === isGemini ? name : DEFAULT_MODELS[provider];
+}
+
 interface OpenAiResponse {
   choices?: Array<{ message?: { content?: string } }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  };
   error?: { message?: string };
 }
 
 interface GeminiResponse {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    cachedContentTokenCount?: number;
+  };
   error?: { message?: string };
 }
 
@@ -115,7 +158,7 @@ export class ModelService {
     for (let index = 0; index < chain.length; index += 1) {
       const provider = chain[index];
       try {
-        const result = await this.call(provider, request);
+        const result = await this.traced(provider, request);
         return {
           ...result,
           latencyMs: Date.now() - started,
@@ -133,6 +176,53 @@ export class ModelService {
 
     throw new Error(
       `All chat providers failed. Last error: ${(lastError as Error | undefined)?.message ?? 'unknown'}`,
+    );
+  }
+
+  /** One generation per provider attempt, so a failover shows both. */
+  private traced(
+    provider: ModelProvider,
+    request: CompletionRequest,
+  ): Promise<Omit<CompletionResult, 'latencyMs' | 'fallbacks'>> {
+    const model =
+      provider === 'openai' || provider === 'gemini'
+        ? modelFor(provider, this.config.llmModel)
+        : undefined;
+    const temperature = request.temperature ?? this.config.llmTemperature;
+    return observe(
+      'generate-completion',
+      'generation',
+      {
+        input: [{ role: 'system', content: request.system }, ...request.messages],
+        model,
+        modelParameters: {
+          // As sent: OpenAI reasoning models get an effort, not a temperature.
+          ...((provider === 'openai' && model
+            ? openAiModelOptions(model, temperature)
+            : { temperature }) as Record<string, string | number>),
+          max_tokens: request.maxTokens ?? 500,
+        },
+        metadata: { provider },
+      },
+      async (generation) => {
+        const result = await this.call(provider, request);
+        const cached = Math.min(result.usage?.cached ?? 0, result.usage?.input ?? 0);
+        generation.update({
+          output: result.text,
+          model: result.model,
+          ...(result.usage
+            ? {
+                usageDetails: {
+                  // Cached tokens are priced separately, so they are not in `input`.
+                  input: result.usage.input - cached,
+                  output: result.usage.output,
+                  ...(cached ? { input_cached_tokens: cached } : {}),
+                },
+              }
+            : {}),
+        });
+        return result;
+      },
     );
   }
 
@@ -155,7 +245,7 @@ export class ModelService {
     const apiKey = this.apiKey('openai');
     if (!apiKey) throw new Error('OPENAI_API_KEY is not set.');
 
-    const model = this.config.llmModel ?? DEFAULT_MODELS.openai;
+    const model = modelFor('openai', this.config.llmModel);
 
     const payload = await withRetry(
       () =>
@@ -176,9 +266,10 @@ export class ModelService {
                   content: message.content,
                 })),
               ],
-              temperature: request.temperature ?? this.config.llmTemperature,
+              ...openAiModelOptions(model, request.temperature ?? this.config.llmTemperature),
               max_completion_tokens: request.maxTokens ?? 500,
               ...(request.json ? { response_format: { type: 'json_object' } } : {}),
+              ...(request.cacheKey ? { prompt_cache_key: request.cacheKey } : {}),
             }),
           },
           30_000,
@@ -198,6 +289,7 @@ export class ModelService {
       usage: {
         input: payload.usage?.prompt_tokens ?? 0,
         output: payload.usage?.completion_tokens ?? 0,
+        cached: payload.usage?.prompt_tokens_details?.cached_tokens ?? 0,
       },
     };
   }
@@ -208,7 +300,7 @@ export class ModelService {
     const apiKey = this.apiKey('gemini');
     if (!apiKey) throw new Error('GEMINI_API_KEY is not set.');
 
-    const model = this.config.llmModel ?? DEFAULT_MODELS.gemini;
+    const model = modelFor('gemini', this.config.llmModel);
 
     // Gemini has no system role in older revisions; systemInstruction is the
     // supported form across versions.
@@ -254,6 +346,7 @@ export class ModelService {
       usage: {
         input: payload.usageMetadata?.promptTokenCount ?? 0,
         output: payload.usageMetadata?.candidatesTokenCount ?? 0,
+        cached: payload.usageMetadata?.cachedContentTokenCount ?? 0,
       },
     };
   }

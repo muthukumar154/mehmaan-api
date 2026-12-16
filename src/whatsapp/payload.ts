@@ -17,13 +17,17 @@ export interface InboundMessage {
   waMessageId: string;
   receivedAt: Date;
   kind: InboundKind;
-  /** Text to answer. Null for media, so the caller sends the polite line. */
+  /** Text to answer. Null for media. */
   text: string | null;
   mediaType: string | null;
   mediaId: string | null;
   contactName: string | null;
   /** Original Meta type, kept for support and future handling. */
   rawType: string;
+  /** Id of the reply button or list row the guest tapped. */
+  choiceId: string | null;
+  /** The message the guest replied to (`context.id`), used to resolve a tap. */
+  replyToProviderMessageId: string | null;
 }
 
 export interface InboundStatus {
@@ -106,28 +110,49 @@ function parseMessage(
 
   const type = asString(message.type) ?? 'unknown';
   const receivedAt = toDate(message.timestamp);
-  const base = { phoneNumberId, waId, waMessageId, receivedAt, contactName, rawType: type };
+  const base = {
+    phoneNumberId,
+    waId,
+    waMessageId,
+    receivedAt,
+    contactName,
+    rawType: type,
+    choiceId: null as string | null,
+    replyToProviderMessageId: asString(asRecord(message.context)?.id),
+  };
 
   if (type === 'text') {
     const text = asString(asRecord(message.text)?.body)?.trim();
     return text ? { ...base, kind: 'text', text, mediaType: null, mediaId: null } : null;
   }
 
-  // Template quick replies and interactive responses are choices, not media:
-  // the title is the guest's answer.
+  // Template quick replies and interactive taps are choices, not media: the
+  // title is what the guest saw, the id is what they actually tapped.
   if (type === 'button') {
-    const text = asString(asRecord(message.button)?.text)?.trim();
-    return text ? { ...base, kind: 'text', text, mediaType: null, mediaId: null } : null;
+    const button = asRecord(message.button);
+    const text = asString(button?.text)?.trim();
+    return text
+      ? {
+          ...base,
+          kind: 'text',
+          text,
+          mediaType: null,
+          mediaId: null,
+          choiceId: asString(button?.payload),
+        }
+      : null;
   }
 
   if (type === 'interactive') {
     const interactive = asRecord(message.interactive);
-    const text =
-      asString(asRecord(interactive?.button_reply)?.title) ??
-      asString(asRecord(interactive?.list_reply)?.title);
+
+    const buttonReply = asRecord(interactive?.button_reply);
+    const listReply = asRecord(interactive?.list_reply);
+    const text = asString(buttonReply?.title) ?? asString(listReply?.title);
+    const choiceId = asString(buttonReply?.id) ?? asString(listReply?.id);
     const trimmed = text?.trim();
     return trimmed
-      ? { ...base, kind: 'text', text: trimmed, mediaType: null, mediaId: null }
+      ? { ...base, kind: 'text', text: trimmed, mediaType: null, mediaId: null, choiceId }
       : null;
   }
 

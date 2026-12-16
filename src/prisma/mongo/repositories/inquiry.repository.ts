@@ -22,7 +22,18 @@ export class InquiryRepository {
     return this.client.inquiry.findUnique({ where: { id } });
   }
 
-  create(input: {
+  /**
+   * Most recent inquiry for a conversation, open or not. With `since`, only
+   * the current session's (a resolved chat starts a new one).
+   */
+  findLatestByConversation(conversationId: string, since?: Date | null): Promise<Inquiry | null> {
+    return this.client.inquiry.findFirst({
+      where: { conversationId, ...(since ? { createdAt: { gte: since } } : {}) },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
+  async create(input: {
     hotelId: string;
     leadId: string;
     conversationId?: string | null;
@@ -36,7 +47,7 @@ export class InquiryRepository {
     } | null;
     guest?: { name?: string | null; phone?: string | null; email?: string | null } | null;
   }): Promise<Inquiry> {
-    return this.client.inquiry.create({
+    const inquiry = await this.client.inquiry.create({
       data: {
         id: randomUUID().replace(/-/g, ''),
         hotelId: input.hotelId,
@@ -70,6 +81,94 @@ export class InquiryRepository {
               },
             }
           : {}),
+      },
+    });
+
+    await this.client.inquiryEvent.create({
+      data: {
+        id: randomUUID().replace(/-/g, ''),
+        hotelId: inquiry.hotelId,
+        inquiryId: inquiry.id,
+        type: 'created',
+        fromStatus: null,
+        toStatus: inquiry.status,
+        actorType: 'system',
+      },
+    });
+
+    return inquiry;
+  }
+
+  /**
+   * Merges newly collected details into an existing inquiry.
+   *
+   * Composite values are written whole on MongoDB, so unset room fields are
+   * carried over explicitly instead of being erased by the update.
+   */
+  async updateStay(
+    inquiryId: string,
+    input: {
+      stay: InquiryStayInput;
+      roomName?: string | null;
+      guest?: { name?: string | null; phone?: string | null; email?: string | null } | null;
+    },
+  ): Promise<Inquiry | null> {
+    const current = await this.findById(inquiryId);
+    if (!current) return null;
+
+    return this.client.inquiry.update({
+      where: { id: inquiryId },
+      data: {
+        stay: {
+          checkIn: input.stay.checkIn ?? null,
+          checkOut: input.stay.checkOut ?? null,
+          adults: input.stay.adults ?? null,
+          children: input.stay.children ?? null,
+          rooms: input.stay.rooms ?? null,
+        },
+        ...(input.roomName
+          ? {
+              room: {
+                providerRoomId: current.room?.providerRoomId ?? null,
+                name: input.roomName,
+                ratePlanId: current.room?.ratePlanId ?? null,
+                nightlyRate: current.room?.nightlyRate ?? null,
+                currency: current.room?.currency ?? null,
+              },
+            }
+          : {}),
+        ...(input.guest
+          ? {
+              guest: {
+                name: input.guest.name ?? current.guest?.name ?? null,
+                phone: input.guest.phone ?? current.guest?.phone ?? null,
+                email: input.guest.email ?? current.guest?.email ?? null,
+              },
+            }
+          : {}),
+      },
+    });
+  }
+
+  /**
+   * The booking form's extras: the guest's own contact details (they win over
+   * the chat profile), each child's age and the special requests. The latest
+   * submission replaces the previous one.
+   */
+  setFormDetails(
+    inquiryId: string,
+    input: {
+      guest: { name: string; phone: string; email: string };
+      childAges: number[];
+      specialRequests: string | null;
+    },
+  ): Promise<Inquiry> {
+    return this.client.inquiry.update({
+      where: { id: inquiryId },
+      data: {
+        guest: input.guest,
+        childAges: input.childAges,
+        specialRequests: input.specialRequests,
       },
     });
   }
@@ -111,6 +210,34 @@ export class InquiryRepository {
     });
 
     return updated;
+  }
+
+  /** Forgets the chosen room so the guest can pick again. */
+  async clearRoom(inquiryId: string): Promise<void> {
+    await this.client.inquiry.update({ where: { id: inquiryId }, data: { room: null } });
+  }
+
+  /** A history event that does not change the status (e.g. the guest confirmed). */
+  async addEvent(input: {
+    inquiryId: string;
+    type: string;
+    actorType?: 'system' | 'staff' | 'guest';
+    payload?: Prisma.InputJsonValue;
+  }): Promise<void> {
+    const inquiry = await this.findById(input.inquiryId);
+    if (!inquiry) return;
+    await this.client.inquiryEvent.create({
+      data: {
+        id: randomUUID().replace(/-/g, ''),
+        hotelId: inquiry.hotelId,
+        inquiryId: inquiry.id,
+        type: input.type,
+        fromStatus: inquiry.status,
+        toStatus: inquiry.status,
+        actorType: input.actorType ?? 'system',
+        ...(input.payload === undefined ? {} : { payload: input.payload }),
+      },
+    });
   }
 
   async attachQuote(
@@ -168,5 +295,14 @@ export class InquiryRepository {
       orderBy: { createdAt: 'desc' },
       take: params.take ?? 50,
     });
+  }
+
+  async countByStatus(hotelId: string): Promise<Record<string, number>> {
+    const groups = await this.client.inquiry.groupBy({
+      by: ['status'],
+      where: { hotelId },
+      _count: true,
+    });
+    return Object.fromEntries(groups.map((group) => [group.status, group._count]));
   }
 }

@@ -15,6 +15,7 @@ import { KnowledgeRepository } from '../../../src/knowledge/knowledge.repository
 import { ConversationRepository } from '../../../src/prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../../../src/prisma/mongo/repositories/hotel.repository';
 import { HotelSecretRepository } from '../../../src/prisma/mongo/repositories/hotel-secret.repository';
+import { InquiryRepository } from '../../../src/prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../../../src/prisma/mongo/repositories/lead.repository';
 import {
   AuditLogRepository,
@@ -48,7 +49,7 @@ function codeOf(error: Error): string | undefined {
   return (response as { code?: string } | undefined)?.code;
 }
 
-/** Settings, team, leads, knowledge gaps, the public routes and the admin console. */
+/** Settings, team, leads, enquiries, knowledge gaps, the public routes and the admin console. */
 export const workspaceCase = {
   name: 'workspace',
   async run(): Promise<void> {
@@ -63,6 +64,7 @@ export const workspaceCase = {
     const users = new UserRepository();
     const conversations = new ConversationRepository();
     const leads = new LeadRepository();
+    const inquiries = new InquiryRepository();
     const gaps = new KnowledgeGapRepository();
     const audit = new AuditLogRepository();
     const demoRequests = new DemoRequestRepository();
@@ -72,8 +74,16 @@ export const workspaceCase = {
     const secrets = new HotelSecretService(new HotelSecretRepository(), config);
 
     const hotelsController = new HotelsController(hotels, members, users, secrets, audit);
-    const insights = new InsightsController(conversations, leads, gaps, hotels, ingestion, audit);
-    const publicRoutes = new PublicController(hotels, demoRequests);
+    const insights = new InsightsController(
+      conversations,
+      leads,
+      inquiries,
+      gaps,
+      hotels,
+      ingestion,
+      audit,
+    );
+    const publicRoutes = new PublicController(hotels, demoRequests, config);
     const admin = new AdminController(
       hotels,
       organizations,
@@ -141,6 +151,14 @@ export const workspaceCase = {
       );
       assertEqual(updated.hotel.contact?.email ?? null, null, 'empty text clears a field');
       assertEqual(updated.hotel.provider.showPrices, true, 'price toggle saved');
+      assertEqual(updated.hotel.agent.orchestrator, false, 'specialist agents off by default');
+
+      // The specialist-agent switch is platform-only now (admin console).
+      await rejects(
+        () => hotelsController.update(hotel, owner, { orchestrator: true }),
+        BadRequestException,
+        'owners cannot switch specialist agents',
+      );
       await rejects(
         () => hotelsController.update(hotel, owner, { slug: 'hijack' }),
         BadRequestException,
@@ -201,6 +219,32 @@ export const workspaceCase = {
         "another hotel's lead is a 404",
       );
 
+      // ── Enquiries ───────────────────────────────────────────────────
+      const inquiry = await inquiries.create({
+        hotelId: hotel.id,
+        leadId: lead.id,
+        stay: { checkIn: '2027-02-10', checkOut: '2027-02-12', adults: 2, rooms: 1 },
+        guest: { name: 'Kiran Rao', phone: '919800000077' },
+      });
+      let inquiryPage = await insights.listInquiries(hotel, { status: 'collecting' });
+      assertEqual(inquiryPage.inquiries.length, 1, 'enquiry listed');
+      assertEqual(inquiryPage.inquiries[0].stay.checkIn, '2027-02-10', 'stay dates returned');
+      assertEqual(inquiryPage.byStatus.collecting, 1, 'enquiry status counts');
+      const quoted = await insights.updateInquiry(hotel, owner, inquiry.id, { status: 'quoted' });
+      assertEqual(quoted.inquiry.status, 'quoted', 'staff move an enquiry');
+      const events = await mongoClient.inquiryEvent.findMany({
+        where: { inquiryId: inquiry.id, toStatus: 'quoted' },
+      });
+      assertEqual(events.length, 1, 'status change is recorded as an event');
+      assertEqual(events[0].actorType, 'staff', 'the actor is recorded');
+      inquiryPage = await insights.listInquiries(hotel, {});
+      assertEqual(inquiryPage.byStatus.quoted, 1, 'status counts follow the move');
+      await rejects(
+        () => insights.updateInquiry(hotel, owner, inquiry.id, { status: 'collecting' }),
+        BadRequestException,
+        'system statuses cannot be set by hand',
+      );
+
       // ── Knowledge gaps ───────────────────────────────────────────────
       const gap = await gaps.record({
         hotelId: hotel.id,
@@ -236,6 +280,7 @@ export const workspaceCase = {
 
       const overview = await insights.overview(hotel);
       assertEqual(overview.leads.total, 1, 'overview counts leads');
+      assertEqual(overview.inquiries.open, 1, 'overview counts open enquiries');
       assertEqual(overview.gaps.open, kbAvailable ? 0 : 1, 'overview counts open questions');
 
       // ── Public routes ────────────────────────────────────────────────
@@ -286,10 +331,14 @@ export const workspaceCase = {
       const createdMembers = await members.listByOrg(createdHotel.organizationId);
       assertEqual(createdMembers[0]?.role, 'owner', 'owner membership created');
 
-      console.log('  settings, team, leads, gaps, public routes and admin console verified');
+      console.log(
+        '  settings, team, leads, enquiries, gaps, public routes and admin console verified',
+      );
     } finally {
       const createdHotel = await hotels.findBySlug(createdSlug);
       for (const id of [hotel.id, other.id, createdHotel?.id].filter(Boolean) as string[]) {
+        await mongoClient.inquiryEvent.deleteMany({ where: { hotelId: id } });
+        await mongoClient.inquiry.deleteMany({ where: { hotelId: id } });
         await mongoClient.lead.deleteMany({ where: { hotelId: id } });
         await mongoClient.knowledgeGap.deleteMany({ where: { hotelId: id } });
         await mongoClient.auditLog.deleteMany({ where: { hotelId: id } });

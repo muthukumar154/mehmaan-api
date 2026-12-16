@@ -1,0 +1,18 @@
+# Never send secrets or local state into the build context.
+.env
+.env.*
+!.env.example
+.runtime
+uploads
+
+node_modules
+dist
+src/generated
+coverage
+*.log
+.git
+.github
+.vscode
+.idea
+Dockerfile
+docker-compose*.yml

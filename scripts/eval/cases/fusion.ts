@@ -11,7 +11,12 @@ import {
   tokenise,
   withinOneEdit,
 } from '../../../src/common/text';
-import { buildContext, type RankedChunk } from '../../../src/knowledge/retrieval.service';
+import { supportsIterativeScan, vectorScanPlan } from '../../../src/knowledge/knowledge.repository';
+import {
+  applyRelevanceFloor,
+  buildContext,
+  type RankedChunk,
+} from '../../../src/knowledge/retrieval.service';
 import { assert, assertAlmostEqual, assertEqual } from '../assert';
 
 const BUDGET_QUERY = ['resturant'];
@@ -143,7 +148,64 @@ export const fusionCase = {
     assert(tight.text.length <= 160, 'budget respected');
     assertEqual(tight.usedChunkIds.length, 1, 'only one chunk fits');
 
-    assertEqual(buildContext([], []).text, 'KNOWLEDGE BASE EXCERPTS:', 'empty context header');
+    assertEqual(
+      buildContext([], []).text,
+      'KNOWLEDGE BASE EXCERPTS: none matched',
+      'empty context says nothing matched',
+    );
+
+    // ── Relevance floor ────────────────────────────────────────────────
+    const scored = (id: string, score: number) => ({ id, score });
+    const floorInput = reciprocalRankFusion([
+      [
+        scored('weak-vector-only', 0.1),
+        scored('strong-vector', 0.6),
+        scored('weak-but-keyword', 0.05),
+      ],
+      [scored('weak-but-keyword', 3)],
+      [scored('trigram-only', 0.7)],
+    ]);
+    const kept = applyRelevanceFloor(floorInput, 0.25).map((entry) => entry.item.id);
+    assert(!kept.includes('weak-vector-only'), 'weak vector-only match dropped');
+    assert(kept.includes('strong-vector'), 'strong vector match kept');
+    assert(kept.includes('weak-but-keyword'), 'keyword match kept despite weak cosine');
+    assert(kept.includes('trigram-only'), 'lexical-only match kept');
+    assertEqual(
+      applyRelevanceFloor(floorInput, 0).length,
+      floorInput.length,
+      'floor 0 keeps everything',
+    );
+
+    // ── Vector scan plan by pgvector version ───────────────────────────
+    assert(supportsIterativeScan('0.8.0'), '0.8.0 iterative');
+    assert(supportsIterativeScan('0.10.1'), '0.10 iterative');
+    assert(supportsIterativeScan('1.0.0'), '1.0 iterative');
+    assert(!supportsIterativeScan('0.7.4'), '0.7 not iterative');
+    assert(!supportsIterativeScan(null), 'unknown not iterative');
+    assert(!supportsIterativeScan('garbage'), 'unparseable not iterative');
+
+    const modern = vectorScanPlan('0.8.0', 30);
+    assert(modern.iterative, 'modern plan iterative');
+    assert(
+      modern.settings.includes('SET LOCAL hnsw.iterative_scan = relaxed_order'),
+      'modern plan sets iterative scan',
+    );
+    const legacy = vectorScanPlan('0.7.0', 30);
+    assertEqual(
+      legacy.settings.join(';'),
+      'SET LOCAL hnsw.ef_search = 120',
+      'legacy widens ef_search',
+    );
+    assertEqual(
+      vectorScanPlan(null, 5).settings[0],
+      'SET LOCAL hnsw.ef_search = 100',
+      'ef_search has a floor of 100',
+    );
+    assertEqual(
+      vectorScanPlan(null, 5_000).settings[0],
+      'SET LOCAL hnsw.ef_search = 1000',
+      'ef_search capped at 1000',
+    );
   },
 };
 

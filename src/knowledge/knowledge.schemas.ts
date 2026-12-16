@@ -23,3 +23,39 @@ export const ingestSourceSchema = z.object({
 });
 
 export type IngestSourceBody = z.infer<typeof ingestSourceSchema>;
+
+const booleanFlag = z
+  .union([z.boolean(), z.string()])
+  .optional()
+  .transform((value) => value === true || value === 'true' || value === '1');
+
+/** Query string of a document upload; the file itself is the raw body. */
+export const documentUploadSchema = z.object({
+  title: z.string().trim().min(3).max(200),
+  type: z.enum(KB_SOURCE_TYPES).default('other'),
+  key: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9][a-z0-9._-]{1,79}$/, 'Use lowercase letters, digits, dot, dash or underscore.')
+    .optional(),
+  fileName: z.string().trim().max(200).optional(),
+  replace: booleanFlag,
+});
+
+export type DocumentUpload = z.infer<typeof documentUploadSchema>;
+
+/** Dates are YYYY-MM-DD (a whole day in the hotel's timezone) or ISO timestamps. */
+const noticeDate = z.string().trim().max(40).nullish();
+
+export const noticeSchema = z.object({
+  title: z.string().trim().min(3).max(120),
+  body: z.string().trim().min(3).max(1_000),
+  effectiveFrom: noticeDate,
+  effectiveTo: noticeDate,
+});
+
+export type NoticeBody = z.infer<typeof noticeSchema>;
+
+export const noticeUpdateSchema = noticeSchema.partial();
+
+export type NoticeUpdate = z.infer<typeof noticeUpdateSchema>;

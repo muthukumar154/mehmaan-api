@@ -61,6 +61,8 @@ const api = spawn(
   [require.resolve('@nestjs/cli/bin/nest.js'), 'start', '--watch'],
   {
     stdio: 'inherit',
+    // The guest booking page (/book) is served through the API's public domain.
+    env: { ...process.env, WEB_PROXY: process.env.WEB_PROXY ?? 'true' },
   },
 );
 children.push(api);

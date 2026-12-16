@@ -122,7 +122,7 @@ src/
   knowledge/      chunking, embeddings-backed ingestion, hybrid retrieval
   llm/            model client, structured output, embeddings, HTTP resilience
   health/         dependency health endpoint
-  observability/  Langfuse client
+  observability/  Langfuse tracing and scores
   common/         crypto, intents, phone and text helpers, Zod pipe
 prisma/
   mongo/          app-data schema
@@ -134,6 +134,54 @@ scripts/
   seed/           pilot hotel seed
   spike/          one-off verification scripts
 ```
+
+## Agent traces (Langfuse)
+
+Every guest turn that runs the agent is one trace in Langfuse. Create a project
+at https://jp.cloud.langfuse.com, put its keys in `.env` and restart; without
+keys nothing is sent.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | – | project API keys; they work only in the project's region |
+| `LANGFUSE_BASE_URL` | – | `https://jp.cloud.langfuse.com` |
+| `LANGFUSE_TRACING_ENVIRONMENT` | `NODE_ENV` | one project holds every environment, told apart by this tag |
+| `LANGFUSE_SAMPLE_RATE` | `1` | share of turns traced |
+| `LANGFUSE_JUDGE_SAMPLE_RATE` | `0.1` | share of knowledge answers graded by a model (one extra call each; `0` = off) |
+
+```
+answer-guest                 guest message → reply
+├─ retrieve-knowledge        query → chunks with scores
+│  └─ embed-text
+├─ check-answer-cache        hit or miss
+└─ orchestrate-reply         twice when a stay is re-quoted
+   ├─ check-input
+   ├─ classify-message       only when the rules are unsure
+   ├─ fetch-live-rates       hotels with a booking system
+   ├─ answer-<agent>         info, booking, escalation, smalltalk
+   │  └─ generate-completion one per provider attempt; a second can be a JSON repair
+   ├─ verify-answer
+   └─ check-prices
+```
+
+`answer-single-prompt` replaces `orchestrate-reply` for hotels without the
+orchestrator, and follows it on a fallback. Catalogue, booking-button and cached
+replies have no model call. Messages sent while the bot is paused have no trace.
+Dashboards and filters refer to these names: treat them as an API.
+
+**Scores:** `handoff`, `knowledge_gap`, `fallback`, `confidence`,
+`unsupported_claims`, `price_violation`; `staff_corrected` when staff write
+right after a bot reply that was not a handoff (WhatsApp and Instagram);
+`judge_helpful` (1–5) and `judge_grounded` on the graded sample.
+
+**Guest data:** phone numbers, emails, card numbers, the contact's name, booking
+links and API keys are masked before anything is sent (`src/common/redact.ts`).
+Masking is by pattern: another name typed in a message can get through. The
+hotel's own phone and email are masked too. Anyone with access to the project
+can read production chats.
+
+To add a step, wrap it in `observe()` from `src/observability/tracing.ts`. It
+does nothing outside a trace and can never fail a reply.
 
 ## API (week 1)
 
@@ -322,6 +370,58 @@ Instagram specifics:
   warns at 10 days or fewer; refreshing needs `business_management`, which the app
   does not request, so an expired token is re-provisioned with `pnpm ig:set-secret`.
 
+### WhatsApp interactive replies
+
+The assistant may answer with buttons, a list or a CTA link. The model proposes
+the choices; `src/channels/interactive.ts` decides whether they can be sent, and
+anything that does not fit becomes the same text reply.
+
+| Type | Used when | Limits | If it cannot be sent |
+|---|---|---|---|
+| Reply buttons | 1-3 clear choices | 3 buttons, title 20 chars | text |
+| List | 4-10 choices, mainly rooms | 10 rows, title 24, description 72 | text |
+| CTA URL | website, directions, or the booking form | label 20, URL must be a hotel link or server-made | text with the link |
+
+- The prompt only mentions options, CTA and the booking form when the channel
+  can render them.
+- The planner is pure and deterministic: it drops duplicate or over-long
+  choices, validates the CTA against `contact.website`, `address.mapsUrl` and
+  server-made `payload.trustedLinks`, and assigns stable ids `o1`, `o2`, ...
+- `ChannelSendService` sends the planned message and stores what was offered in
+  `message.payload.interactive`. A permanent Meta rejection (an invalid row)
+  falls back to text; a closed 24-hour window still fails permanently because
+  text would fail too.
+- A tap is resolved against the message the guest replied to, never the latest
+  proposal: `payload.choice` keeps the raw tap, and the model receives the
+  stored `value` as the guest's text.
+- The staff inbox shows the offered choices as read-only chips under the bot's
+  message, and the raw tap on the guest's message.
+
+### Booking form (`/book/<token>`)
+
+Our own web page replaced the WhatsApp Flow. It collects dates, adults,
+children (with one age per child, 0-17), rooms, name, phone, email and special
+requests.
+
+- **Book a room** (welcome button, WhatsApp/Instagram) sends a link button to
+  the form straight away, with no model call. The model can also offer it by
+  returning `"bookingForm": true`; the server makes the link, never the model.
+- Links are 32 random bytes; only the SHA-256 is stored (`booking_links`). A
+  link is reusable for 24 hours (the reply window); each submission updates the
+  same enquiry.
+- `GET/POST /api/public/book/:token` (public, rate limited) serves the page.
+  A submission is stored as a guest message of type `form`, then saved on the
+  enquiry (`guest`, `stay`, `childAges`, `specialRequests`) and the lead, and
+  answered by the bot on the chat's channel. Past the 24-hour window nothing is
+  sent; the chat is handed to staff (`booking_form_window_closed`).
+- The website widget opens the same form in its panel and posts to
+  `POST /api/hotels/:slug/chat/booking`, answered like a chat message.
+- The page lives in mehmaan-web. Guests must reach it on a public URL:
+  `BOOKING_PAGE_BASE_URL` (default `APP_BASE_URL`). In dev, `pnpm start:dev`
+  sets `WEB_PROXY=true`, so the API forwards `/book` and the web app's assets
+  to `WEB_BASE_URL` and the page works on the ngrok domain. In production,
+  point `BOOKING_PAGE_BASE_URL` at the web app's own domain instead.
+
 ## API (workspace)
 
 Everything the staff workspace needs, scoped to one hotel unless noted.
@@ -409,7 +509,7 @@ leak into a real answer.
 - [x] Dual Prisma clients and connection-checked services
 - [x] Typed config module (Zod), no scattered `process.env`
 - [x] `/api/health` with per-dependency status
-- [x] Sentry init (no-op without a DSN), Langfuse Cloud client (no-op without keys)
+- [x] Sentry init (no-op without a DSN), Langfuse tracing (no-op without keys)
 - [x] Eval runner and smoke case
 - [x] Better Auth on MongoDB spike: 4/4 checks against a real replica set
       (`pnpm spike:auth-mongo`)
@@ -553,8 +653,13 @@ Committed after Week 4, before booking.
       site, sign-in, overview,
       live inbox, leads, knowledge base, guest questions, settings, admin
       console and the embeddable chat widget
-- [x] Eval cases `workspace`, `instagram-flow` and `instagram-webhook`; 18/18
-      passing, and both apps typecheck, lint and build
+- [x] WhatsApp interactive replies: model-proposed buttons, lists, CTA links and
+      static Flows, validated by a pure planner; taps resolve against the sent
+      message, Flow answers become enquiry slots, and every rejection falls back
+      to text. The inbox renders the offered choices as chips.
+- [x] Eval cases `workspace`, `instagram-flow`, `instagram-webhook` and
+      `whatsapp-interactive`; 20/20 passing, and both apps typecheck, lint and
+      build
 
 ### Run the live Instagram loop
 
@@ -575,3 +680,36 @@ send → status` trail as WhatsApp. A DM that produces no reply at all, with a 4
 in the API log, means the app secret used for the HMAC does not belong to the app
 that owns the Instagram webhook.
 
+
+## Conversational booking (enquiry-only)
+
+The assistant captures the stay as the guest talks: dates, adults, children,
+rooms and a room name when they name one. It never prices, confirms availability
+or holds a room. Until a booking provider is connected, the only outcome is an
+enquiry for the front desk.
+
+- One enquiry per conversation. A guest adding "2 rooms" two messages later
+  extends the same record instead of creating a second one.
+- Slots merge field by field: an unusable value (a past date, `checkin` after
+  `checkout`) is dropped and reported, never repaired into a guess.
+- When every required slot is present the enquiry moves `collecting` ?
+  `waiting_user`, and the front desk gets one email with the stay, the guest and
+  the channel. The guest is not emailed: WhatsApp and Instagram expose no
+  address, and collecting one in chat is out of scope before DPDP.
+- Email is insert-then-send through `email_outbox` under the idempotency key
+  `inquiry-ready:<inquiryId>`. A retried turn cannot notify twice, and a crashed
+  send leaves a due row. A separate poll drains the table, so SMTP problems
+  never delay the guest's reply.
+- With no `SMTP_*` values the rows queue and nothing is sent; the conversation
+  path is unaffected. Fill `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`
+  and `SMTP_FROM` to turn delivery on. Set `WEB_BASE_URL` to the dashboard origin
+  so the email's link opens the enquiries page rather than the API host.
+- Staff see the enquiry in the web app's **Enquiries** page and can mark it
+  `quoted`, `won` or `lost`. `collecting` and `waiting_user` are system states.
+- `src/booking/provider.ts` is the Djubo seam. It defines `ProviderHandle` and an
+  enquiry-only implementation, and it deliberately ignores a `djubo` label on the
+  hotel: a type is not a credential. No Djubo token is stored yet, and `canQuote`
+  stays false, so no rate can leave the bot.
+
+The `booking` eval covers the slot rules, the lifecycle, the email wording and
+the provider seam. `workspace` covers the enquiry list and status moves.
