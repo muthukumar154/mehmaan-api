@@ -5,11 +5,15 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import 'dotenv/config';
+import { config } from 'dotenv';
+
+// `.env.dev` wins over `.env`, so a developer can have an own database. Servers
+// that share one also share its job queue and answer each other's messages.
+config({ path: ['.env.dev', '.env'].filter((file) => existsSync(file)), quiet: true });
 
 const require = createRequire(import.meta.url);
 const port = process.env.PORT || '3000';
-const domain = process.env.NGROK_DOMAIN?.trim();
+const domain = process.argv.includes('--no-tunnel') ? '' : process.env.NGROK_DOMAIN?.trim();
 
 function ngrokBinary() {
   if (process.env.NGROK_BIN) return process.env.NGROK_BIN;
@@ -17,6 +21,9 @@ function ngrokBinary() {
   const local = process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'ngrok', 'ngrok.exe');
   return local && existsSync(local) ? local : 'ngrok';
 }
+
+const database = process.env.MONGODB_URL?.split('?')[0].split('/')[3] || '(not set)';
+console.log(`[dev] MongoDB database: ${database}`);
 
 const children = [];
 let stopping = false;
@@ -70,7 +77,7 @@ if (domain) {
       );
   });
 } else {
-  console.log('[tunnel] NGROK_DOMAIN is not set: starting the API without a tunnel.');
+  console.log('[tunnel] Starting the API without a tunnel.');
 }
 
 const api = spawn(

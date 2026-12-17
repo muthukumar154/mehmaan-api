@@ -80,6 +80,15 @@ fails with P2031.
 |---|---|
 | `pnpm start:dev` | Watch-mode API, plus an ngrok tunnel when `NGROK_DOMAIN` is set (Ctrl+C stops both) |
 | `pnpm start:dev:no-tunnel` | Watch-mode API only |
+
+Both use `.env.dev` before `.env`. Give `MONGODB_URL` there a database of your own
+(`…/mehmaan_dev`): servers on one database share its job queue, so a deployed
+server would answer some of your test messages. Other commands (`db:*`,
+`admin:*`) read `.env`; for the dev database, run the script itself, for example
+`node --env-file=.env.dev -r ts-node/register -r tsconfig-paths/register scripts/db/mongo-indexes.ts`.
+
+| Command | Purpose |
+|---|---|
 | `pnpm build` | Compile to `dist/` (also copies generated Prisma clients) |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm lint` / `pnpm lint:fix` | ESLint + Prettier |
