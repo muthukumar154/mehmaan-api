@@ -14,6 +14,8 @@ export interface Found {
   items: CatalogueProduct[];
   /** False when nothing is like that and these are only close. */
   exact: boolean;
+  /** Just what was asked for, but none left in that colour or size. Also first in `items`. */
+  soldOut: CatalogueProduct | null;
   colour: string | null;
   size: string | null;
 }
@@ -126,18 +128,21 @@ const price = (product: CatalogueProduct) => product.offerPrice ?? product.price
 const hasColours = (product: CatalogueProduct) =>
   product.variants.some((variant) => variant.colour);
 
-/** One colour and size that can be bought, not a colour here and a size there. */
-function hasVariant(product: CatalogueProduct, colour: string | null, size: string | null) {
+/** Made in this colour and size, sold out or not. */
+function variantsIn(product: CatalogueProduct, colour: string | null, size: string | null) {
   // Without colours of its own, only the name can tell.
   if (colour && !hasColours(product)) {
-    if (!phrase(product.name).includes(phrase(colour))) return false;
+    if (!phrase(product.name).includes(phrase(colour))) return [];
     colour = null;
   }
-  return inColour(product.variants, colour).some(
-    (variant) =>
-      isAvailable(variant) && (!size || variant.size.toLowerCase() === size.toLowerCase()),
+  return inColour(product.variants, colour).filter(
+    (variant) => !size || variant.size.toLowerCase() === size.toLowerCase(),
   );
 }
+
+/** One colour and size that can be bought, not a colour here and a size there. */
+const hasVariant = (product: CatalogueProduct, colour: string | null, size: string | null) =>
+  variantsIn(product, colour, size).some(isAvailable);
 
 /**
  * Null when the message describes no product this shop has in stock, or when
@@ -243,13 +248,30 @@ export function browse(
     }))
     .sort((a, b) => b.met - a.met || b.main - a.main);
   const exact = ranked.filter(({ met }) => met === wishes.length);
+  // Everything fits except that this colour or size is gone.
+  const soldOut =
+    !exact.length && (colour || size)
+      ? (ranked.find(
+          ({ entry: { product }, met }) =>
+            met === wishes.length - 1 &&
+            !hasVariant(product, colour, size) &&
+            variantsIn(product, colour, size).length > 0,
+        )?.entry.product ?? null)
+      : null;
   // The shop never wrote some colours down, so "we have none" may be untrue.
-  if (!exact.length && colour && candidates.some(({ product }) => !hasColours(product))) {
+  if (
+    !exact.length &&
+    !soldOut &&
+    colour &&
+    candidates.some(({ product }) => !hasColours(product))
+  ) {
     return null;
   }
+  const items = (exact.length ? exact : ranked).map(({ entry }) => entry.product);
   return {
-    items: (exact.length ? exact : ranked).map(({ entry }) => entry.product),
+    items: soldOut ? [soldOut, ...items.filter((product) => product !== soldOut)] : items,
     exact: exact.length > 0,
+    soldOut,
     colour,
     size,
   };

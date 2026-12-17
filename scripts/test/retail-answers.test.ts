@@ -73,7 +73,7 @@ void test('a question for the owner does not silence the assistant', async () =>
 void test("shop info is answered from the shop's text, in the customer's language", async () => {
   const { flow } = await sampleShop({
     info: 'Cash on delivery is available up to ₹3,000. Shipping is ₹80.',
-    shopModel: () => ({ answered: true, reply: 'Haan ji, COD ₹3000 tak available hai.' }),
+    shopModel: () => ({ answered: 'all', reply: 'Haan ji, COD ₹3000 tak available hai.' }),
   });
   await flow.send('COD hai kya?');
   assert.equal(lastReply(flow).text, 'Haan ji, COD ₹3000 tak available hai.');
@@ -83,9 +83,55 @@ void test("shop info is answered from the shop's text, in the customer's languag
   assert.doesNotMatch(flow.prompts[0], /hotel/i);
 });
 
+void test('half an answer is sent, and the rest is left for the owner', async () => {
+  const { flow } = await sampleShop({
+    shopModel: () => ({ answered: 'some', reply: 'It is silk.' }),
+  });
+  await flow.send('SAR-101');
+  await flow.send('is it pure silk? will it fade after washing?');
+  assert.equal(
+    lastReply(flow).text,
+    "It is silk. I'll check the rest with Meena Fashions and confirm it here.",
+  );
+  assert.deepEqual(flow.attention, ['is it pure silk? will it fade after washing?']);
+  assert.deepEqual(flow.handoffs, []);
+  assert.equal(flow.conversation.botPaused, false);
+});
+
+void test('the one that fits but is sold out in that colour is named and comes first', async () => {
+  const { flow, service, shop } = await sampleShop();
+  const saree = (name: string, occasion: string, price: number, red: boolean, other = 'Blue') =>
+    service.create(
+      shop,
+      productInput({
+        type: 'saree',
+        name,
+        price,
+        attributes: { occasion },
+        variants: [
+          { colour: 'Red', size: 'Free size', inStock: red },
+          { colour: other, size: 'Free size' },
+        ],
+      }),
+    );
+  await saree('Brocade Saree', 'Wedding', 549_900, false);
+  await saree('Cotton Saree', 'Daily wear', 114_900, true);
+  await saree('Bridal Saree', 'Wedding', 999_900, false);
+
+  await flow.send('red saree for wedding under 6000');
+  const { text } = lastReply(flow);
+  assert.match(text, /^Sorry, Brocade Saree \(SAR-102\) is sold out in Red\. You may like these/);
+  assert.match(text, /\n• Brocade Saree/);
+  assert.match(text, /Cotton Saree · SAR-103 · ₹1,149 · Red/);
+
+  // Red is there when nothing else is asked for.
+  await flow.send('red saree');
+  assert.doesNotMatch(lastReply(flow).text, /sold out/);
+});
+
 void test('an invented number, a failed model and a bad answer are never sent', async () => {
   for (const shopModel of [
-    () => ({ answered: true, reply: 'Yes, COD up to ₹5,000.' }),
+    () => ({ answered: 'all', reply: 'Yes, COD up to ₹5,000.' }),
     () => {
       throw new Error('provider down');
     },
@@ -103,7 +149,7 @@ void test('an invented number, a failed model and a bad answer are never sent', 
 
 void test('product details come from what the owner typed, without price or stock', async () => {
   const { flow } = await sampleShop({
-    shopModel: () => ({ answered: true, reply: 'Yes, an unstitched blouse piece is included.' }),
+    shopModel: () => ({ answered: 'all', reply: 'Yes, an unstitched blouse piece is included.' }),
   });
   await flow.send('SAR-101');
   await flow.send('blouse piece included?');

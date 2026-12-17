@@ -88,7 +88,11 @@ export function fakeCompletion(request: CompletionRequest): string {
       .find(
         (text) => /[.!]$/.test(text.trim()) && asked.some((w) => text.toLowerCase().includes(w)),
       );
-    return JSON.stringify({ answered: Boolean(line), reply: line ?? '', needsOwner: false });
+    return JSON.stringify({
+      answered: line ? 'all' : 'none',
+      reply: line ?? '',
+      needsOwner: false,
+    });
   }
 
   // The orchestrator's router: pick the agent that owns the keyword intent.

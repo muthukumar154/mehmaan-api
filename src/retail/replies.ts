@@ -22,6 +22,7 @@ const TEXT = {
     handover: (shop: string) =>
       `Thanks for your message! Someone from ${shop} will reply to you here.`,
     willCheck: (shop: string) => `I'll check this with ${shop} and confirm it here.`,
+    willCheckRest: (shop: string) => `I'll check the rest with ${shop} and confirm it here.`,
     askProduct: () => 'Which product is this about? Please send its product code or its full name.',
     cannotSee: () =>
       "I can't open photos, posts or voice messages yet. Please type the product code or its full name.",
@@ -35,6 +36,7 @@ const TEXT = {
     soldOutPart: (what: string) => `Sorry, ${what} is sold out.`,
     notMade: (what: string) => `Sorry, this one doesn't come in ${what}.`,
     soldOut: (name: string) => `Sorry, ${name} is sold out.`,
+    soldOutIn: (name: string, what: string) => `Sorry, ${name} is sold out in ${what}.`,
     similar: () => 'You may like these, all in stock:',
     found: (shown: number, total: number) =>
       total > shown
@@ -61,6 +63,7 @@ const TEXT = {
     handover: (shop: string) =>
       `Message ke liye shukriya! ${shop} se koi aapko yahin reply karega.`,
     willCheck: (shop: string) => `${shop} se check karke yahin batate hain.`,
+    willCheckRest: (shop: string) => `Baaki ${shop} se check karke yahin batate hain.`,
     askProduct: () => 'Kaunsa product ji? Uska product code ya poora naam bhej dijiye.',
     cannotSee: () =>
       'Abhi yahan photo, post ya voice message nahi khulte. Product code ya poora naam type kar dijiye.',
@@ -74,6 +77,7 @@ const TEXT = {
     soldOutPart: (what: string) => `Sorry ji, ${what} sold out hai.`,
     notMade: (what: string) => `Sorry ji, yeh ${what} mein nahi aata.`,
     soldOut: (name: string) => `Sorry ji, ${name} sold out hai.`,
+    soldOutIn: (name: string, what: string) => `Sorry ji, ${name} ${what} mein sold out hai.`,
     similar: () => 'Yeh dekhiye, sab stock mein hain:',
     found: (shown: number, total: number) =>
       total > shown
@@ -101,6 +105,7 @@ const TEXT = {
     handover: (shop: string) =>
       `Message ku nandri! ${shop} la irundhu ungaluku inga reply pannuvaanga.`,
     willCheck: (shop: string) => `${shop} kitta check panni inga solren.`,
+    willCheckRest: (shop: string) => `Meedhi ${shop} kitta check panni inga solren.`,
     askProduct: () => 'Endha product nu sollunga? Adhoda product code illa full name anupunga.',
     cannotSee: () =>
       'Ennala ippo photo, post, voice message paaka mudiyadhu. Product code illa full name type pannunga.',
@@ -114,6 +119,7 @@ const TEXT = {
     soldOutPart: (what: string) => `Sorry, ${what} sold out aagiduchu.`,
     notMade: (what: string) => `Sorry, idhu ${what} la varadhu.`,
     soldOut: (name: string) => `Sorry, ${name} sold out aagiduchu.`,
+    soldOutIn: (name: string, what: string) => `Sorry, ${name} ${what} la sold out aagiduchu.`,
     similar: () => 'Idhu paarunga, ellam stock la iruku:',
     found: (shown: number, total: number) =>
       total > shown
@@ -232,6 +238,10 @@ export function priceLine(product: ShopProduct, lang: Lang): string {
 
 export const isSoldOut = (product: ShopProduct) => inStock(product).length === 0;
 
+/** "Red / M": the colour and size asked for. */
+export const wanted = (asked: { size: string | null; colour: string | null }) =>
+  [asked.colour ? capital(asked.colour) : null, asked.size].filter(Boolean).join(' / ');
+
 /** Is this size and/or colour there? Always ends with what is. */
 export function stockLine(
   product: ShopProduct,
@@ -242,9 +252,7 @@ export function stockLine(
   const matching = inColour(product.variants, asked.colour).filter(
     (variant) => !asked.size || variant.size.toLowerCase() === asked.size.toLowerCase(),
   );
-  const what = [asked.colour ? capital(asked.colour) : null, asked.size]
-    .filter(Boolean)
-    .join(' / ');
+  const what = wanted(asked);
   const available = matching.filter(isAvailable);
   if (available.length) {
     const left = lowStock(available);
