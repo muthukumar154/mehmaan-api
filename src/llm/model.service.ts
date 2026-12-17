@@ -17,9 +17,16 @@ import { fetchJson, withRetry } from './resilience';
  * refused in production outright.
  */
 
+export interface ChatImage {
+  mimeType: string;
+  bytes: Buffer;
+}
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
+  /** Photos the model should look at. User messages only. */
+  images?: ChatImage[];
 }
 
 export interface CompletionRequest {
@@ -193,7 +200,13 @@ export class ModelService {
       'generate-completion',
       'generation',
       {
-        input: [{ role: 'system', content: request.system }, ...request.messages],
+        input: [
+          { role: 'system', content: request.system },
+          // Photos are megabytes: a trace says how many there were.
+          ...request.messages.map(({ images, ...message }) =>
+            images?.length ? { ...message, images: images.length } : message,
+          ),
+        ],
         model,
         modelParameters: {
           // As sent: OpenAI reasoning models get an effort, not a temperature.
@@ -263,7 +276,15 @@ export class ModelService {
                 { role: 'system', content: request.system },
                 ...request.messages.map((message) => ({
                   role: message.role,
-                  content: message.content,
+                  content: message.images?.length
+                    ? [
+                        { type: 'text', text: message.content },
+                        ...message.images.map(({ mimeType, bytes }) => ({
+                          type: 'image_url',
+                          image_url: { url: `data:${mimeType};base64,${bytes.toString('base64')}` },
+                        })),
+                      ]
+                    : message.content,
                 })),
               ],
               ...openAiModelOptions(model, request.temperature ?? this.config.llmTemperature),
@@ -315,7 +336,12 @@ export class ModelService {
               systemInstruction: { parts: [{ text: request.system }] },
               contents: request.messages.map((message) => ({
                 role: message.role === 'assistant' ? 'model' : 'user',
-                parts: [{ text: message.content }],
+                parts: [
+                  { text: message.content },
+                  ...(message.images ?? []).map(({ mimeType, bytes }) => ({
+                    inlineData: { mimeType, data: bytes.toString('base64') },
+                  })),
+                ],
               })),
               generationConfig: {
                 temperature: request.temperature ?? this.config.llmTemperature,

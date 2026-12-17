@@ -25,6 +25,8 @@ const ROUTER_MARKER = 'ROUTER CLASSIFIER';
 const VERIFIER_MARKER = 'GROUNDING VERIFIER';
 /** Must match SHOP_ANSWER_MARKER in src/retail/shop-answer.ts. */
 const SHOP_ANSWER_MARKER = 'SHOP ASSISTANT';
+/** Must match PHOTO_MARKER in src/retail/products/photo-details.ts. */
+const PHOTO_MARKER = 'PRODUCT PHOTO';
 /** Must match JUDGE_MARKER in src/agent/judge.ts. */
 const JUDGE_MARKER = 'REPLY JUDGE';
 
@@ -62,6 +64,18 @@ export function fakeCompletion(request: CompletionRequest): string {
     return JSON.stringify({
       unsupported: sentencesWithClaims.map((sentence) => sentence.trim()),
       revisedReply: `${kept ? `${kept} ` : ''}The hotel team will confirm that detail.`,
+    });
+  }
+
+  // Product details from photos: the same kurti whatever the photo shows.
+  if (request.system.startsWith(PHOTO_MARKER)) {
+    return JSON.stringify({
+      isProduct: true,
+      type: 'kurti',
+      name: 'Blue Floral Kurti',
+      description: 'Blue kurti with a small white flower print.',
+      colours: ['Blue'],
+      details: { pattern: 'Floral print', sleeve: '3/4', fabric: 'Cotton' },
     });
   }
 

@@ -89,6 +89,29 @@ export class ProductRepository {
     return this.client.product.update({ where: { id }, data });
   }
 
+  /** Adds photos after the others. False when the product has no room for them. */
+  async addPhotos(hotelId: string, id: string, fileIds: string[], max: number): Promise<boolean> {
+    const result = (await this.client.$runCommandRaw({
+      update: 'products',
+      updates: [
+        {
+          q: {
+            _id: id,
+            hotelId,
+            photoFileIds: { $nin: fileIds },
+            // Nothing at this place yet: there is room for all of them.
+            [`photoFileIds.${max - fileIds.length}`]: { $exists: false },
+          },
+          u: {
+            $push: { photoFileIds: { $each: fileIds } },
+            $currentDate: { updatedAt: true },
+          },
+        },
+      ],
+    })) as { n?: number };
+    return (result.n ?? 0) > 0;
+  }
+
   async delete(hotelId: string, id: string): Promise<void> {
     await this.client.product.deleteMany({ where: { hotelId, id } });
     await this.client.productVariant.deleteMany({ where: { hotelId, productId: id } });
@@ -102,6 +125,34 @@ export class ProductRepository {
       where: { hotelId, ...(productIds ? { productId: { in: productIds } } : {}) },
       orderBy: { sortOrder: 'asc' },
     });
+  }
+
+  /**
+   * Many new products with their sizes. The sizes are saved first: a product
+   * without any would be answered as sold out. Returns the places of products
+   * whose code was taken meanwhile.
+   */
+  async createMany(
+    hotelId: string,
+    rows: Array<{ product: ProductData; variants: VariantData[] }>,
+  ): Promise<number[]> {
+    const ready = rows.map((row) => ({ ...row, id: newId() }));
+    await this.client.productVariant.createMany({
+      data: ready.flatMap(({ id, variants }) =>
+        variants.map((variant) => ({ id: newId(), hotelId, productId: id, ...variant })),
+      ),
+    });
+    const taken: number[] = [];
+    for (const [index, { id, product }] of ready.entries()) {
+      try {
+        await this.client.product.create({ data: { id, hotelId, ...product } });
+      } catch (error) {
+        await this.client.productVariant.deleteMany({ where: { hotelId, productId: id } });
+        if (!isDuplicate(error)) throw error;
+        taken.push(index);
+      }
+    }
+    return taken;
   }
 
   async createVariants(hotelId: string, productId: string, rows: VariantData[]): Promise<void> {

@@ -716,6 +716,15 @@ rename an id); each shop switches on the ones it sells and can add its own
 replies are in `scripts/test/support/shop-messages.ts`: add real customer
 messages there. `pnpm db:indexes` creates the unique index on product codes.
 
+**Fill from photo** (`photo-details*.ts`): a vision model suggests only what is
+visible. `checkedDetails` drops fabric, prices and anything that is not on the
+shop's lists, so the rule above holds. 100 uses per shop and day (`AiUsage`).
+
+**Import** (`import*.ts`): the browser reads the Excel or CSV file and sends text
+cells. `products/import/check` plans it and saves nothing; `products/import`
+saves 50 products at a time and checks them again. Codes are given out in the
+check, so a batch sent twice doubles nothing.
+
 ## Conversational booking (enquiry-only)
 
 The assistant captures the stay as the guest talks: dates, adults, children,

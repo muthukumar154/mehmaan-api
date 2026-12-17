@@ -997,3 +997,12 @@ type CustomProductType {
   /// Sizes follow body measurements, so it has a size chart.
   chart  Boolean
 }
+
+/// Paid AI calls a shop made in one day, to keep them under a limit.
+model AiUsage {
+  /// "<shop id>:<yyyy-mm-dd>", the day in India. No extra index is needed.
+  id    String @id @map("_id")
+  count Int    @default(0)
+
+  @@map("ai_usage")
+}
