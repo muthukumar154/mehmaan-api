@@ -79,6 +79,23 @@ export const SHOP_MESSAGES: ShopMessage[] = [
   { say: 'SAR-101 and KUR-101 price', expect: 'product', has: [/₹4,500/, /₹1,299/] },
   { say: 'KUR-101', after: ['Price?'], expect: 'product', has: [/₹1,299/] },
 
+  // ── Small typing mistakes ───────────────────────────────────────────
+  { say: 'KUR-101 prise?', expect: 'product', has: [/₹1,299/] },
+  { say: 'what is the pirce of KUR-101', expect: 'product', has: [/₹1,299/] },
+  { say: 'prce?', after: ANARKALI, expect: 'product', has: [/₹1,299/] },
+  { say: 'pric evlo?', after: ANARKALI, expect: 'product', has: [/₹1,299/] },
+  { say: 'XL avaliable?', after: ANARKALI, expect: 'product', has: [/Yes, XL is available/] },
+  { say: 'is it availble', after: ANARKALI, expect: 'product', has: [/Yes, it is available/] },
+  { say: 'which colurs?', after: ANARKALI, expect: 'product', has: [/Navy Blue/] },
+  { say: 'send phtos', after: ANARKALI, expect: 'product', has: [/KUR-101/] },
+  { say: 'prise?', expect: 'ask' },
+  { say: 'anarkali prise', expect: 'product', has: [/KUR-101/] },
+  { say: 'any discont?', after: ANARKALI, expect: 'fixed-price', has: [/fixed/] },
+  // Real words that only look like one.
+  { say: 'is it prince cut?', after: ANARKALI, expect: 'info', not: [/₹/] },
+  { say: 'collar type?', after: ANARKALI, expect: 'info' },
+  { say: 'side slit iruka?', after: ANARKALI, expect: 'info' },
+
   // ── An exact name ───────────────────────────────────────────────────
   { say: 'blue anarkali price', expect: 'product', has: [/KUR-101/, /₹1,299/] },
   { say: 'Peacock silk saree iruka?', expect: 'product', has: [/Iruku/, /SAR-101/] },

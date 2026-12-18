@@ -43,6 +43,7 @@ const TEXT = {
         ? `Here are ${shown} of ${total}. Tell me a colour, size or budget to see others:`
         : 'Here is what we have in stock:',
     noMatch: () => 'Sorry, nothing in stock is exactly like that. You may like these:',
+    unsure: (what: string) => `I'm not sure about ${what}. These are in stock:`,
     unknownCode: (code: string) =>
       `Sorry, I can't find the code ${code}. Please check it, or tell me what you are looking for.`,
     otherPhoto: () => 'The photo may show another colour.',
@@ -84,6 +85,7 @@ const TEXT = {
         ? `${total} mein se yeh ${shown} dekhiye. Aur ke liye colour, size ya budget bataiye:`
         : 'Yeh sab stock mein hain:',
     noMatch: () => 'Sorry ji, bilkul waisa abhi stock mein nahi hai. Yeh dekhiye:',
+    unsure: (what: string) => `${what} ka pakka nahi pata. Yeh stock mein hain:`,
     unknownCode: (code: string) =>
       `Sorry ji, ${code} code nahi mila. Ek baar check kijiye, ya bataiye kya dekhna hai.`,
     otherPhoto: () => 'Photo doosre colour ki ho sakti hai.',
@@ -126,6 +128,7 @@ const TEXT = {
         ? `${total} la indha ${shown} paarunga. Vera venumna colour, size illa budget sollunga:`
         : 'Idhellam stock la iruku:',
     noMatch: () => 'Sorry, adhe maadhiri ippo stock la illa. Idhu paarunga:',
+    unsure: (what: string) => `${what} iruka nu theriyala. Idhellam stock la iruku:`,
     unknownCode: (code: string) =>
       `Sorry, ${code} code kidaikala. Konjam check pannunga, illa enna venum nu sollunga.`,
     otherPhoto: () => 'Photo vera colour la irukalam.',

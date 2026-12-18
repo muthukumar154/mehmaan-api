@@ -331,6 +331,10 @@ type RetailState {
   askedProductAt DateTime?
   /// Set when the customer was told the price is fixed.
   fixedPriceAt   DateTime?
+  /// What the last list was found with, one message per line, so that
+  /// "under 1000" narrows it.
+  search         String?
+  searchAt       DateTime?
 }
 
 type OwnerAttention {

@@ -53,6 +53,8 @@ interface Memory {
   product: CatalogueProduct | null;
   askedProduct: boolean;
   fixedPriceSaid: boolean;
+  /** What the last list was found with. */
+  search: string | null;
 }
 
 interface Answer {
@@ -233,7 +235,7 @@ export class RetailTurnService {
       };
     }
     if (!match.products.length && !asked.policy && !input.attachment) {
-      const found = browse(input.text, catalogue, carried);
+      const found = browse(input.text, catalogue, carried, memory.search);
       if (found) return this.found(shop, found, lang);
     }
 
@@ -245,7 +247,7 @@ export class RetailTurnService {
           .map((item) => (isSoldOut(item) ? t.soldOut(title(item)) : priceLine(item, lang)))
           .join('\n'),
         intent: 'rates',
-        memory: { productId: null, productAt: null, askedProductAt: null },
+        memory: { ...NO_SEARCH, productId: null, productAt: null, askedProductAt: null },
       };
     }
     if (product && !asked.policy) {
@@ -273,14 +275,14 @@ export class RetailTurnService {
     }
 
     // 6. The shop's own information.
-    const answer = await this.fromShopInfo(input, product, history, lang);
+    const answer = await this.fromShopInfo(input, product, history, lang, asked.shopQuestion);
     return named ? { ...answer, memory: aboutProduct(named) } : answer;
   }
 
   /** Products that fit a description; a single one is shown in full. */
   private async found(shop: Hotel, found: Found, lang: Lang): Promise<Answer> {
     const t = say(lang);
-    const { items, exact, soldOut, colour, size } = found;
+    const { items, exact, soldOut, unsure, colour, size, search } = found;
     if (exact && items.length === 1) {
       const [product] = items;
       const answer = colour || size ? stockLine(product, { colour, size }, lang) : '';
@@ -294,10 +296,18 @@ export class RetailTurnService {
       ? t.found(shown.length, items.length)
       : soldOut
         ? `${t.soldOutIn(title(soldOut), wanted({ colour, size }))} ${t.similar()}`
-        : t.noMatch();
+        : unsure
+          ? t.unsure(wanted({ colour, size }))
+          : t.noMatch();
     return {
       ...(await this.list(shop, opener, shown, lang, colour)),
-      memory: { productId: null, productAt: null, askedProductAt: null },
+      memory: {
+        productId: null,
+        productAt: null,
+        askedProductAt: null,
+        search,
+        searchAt: new Date(),
+      },
     };
   }
 
@@ -478,6 +488,8 @@ export class RetailTurnService {
     product: CatalogueProduct | null,
     history: StoredTurn[],
     lang: Lang,
+    /** The words only ask about the shop, so the model may not hand over. */
+    onlyAsks: boolean,
   ): Promise<Answer> {
     const shop = input.hotel;
     const unanswered = (degraded: string[] = []): Answer => ({
@@ -537,7 +549,8 @@ export class RetailTurnService {
         model: completion.model,
         modelMs: Math.round(performance.now() - started),
       };
-      if (value.needsOwner) return { ...this.handOver(shop, 'customer_asked', lang), ...used };
+      if (value.needsOwner && !onlyAsks)
+        return { ...this.handOver(shop, 'customer_asked', lang), ...used };
       if (value.answered === 'none' || !value.reply) return { ...unanswered(degraded), ...used };
       if (!numbersAreKnown(value.reply, material)) {
         this.logger.warn(`Reply for ${shop.slug} had a number the shop never wrote; not sent`);
@@ -566,10 +579,15 @@ const EMPTY_STATE: RetailState = {
   productAt: null,
   askedProductAt: null,
   fixedPriceAt: null,
+  search: null,
+  searchAt: null,
 };
+
+const NO_SEARCH = { search: null, searchAt: null } satisfies Partial<RetailState>;
 
 /** A product was understood, so the next unclear question may be asked again. */
 const aboutProduct = (product: CatalogueProduct): Partial<RetailState> => ({
+  ...NO_SEARCH,
   productId: product.id,
   productAt: new Date(),
   askedProductAt: null,
@@ -585,6 +603,7 @@ function remember(conversation: Conversation, catalogue: CatalogueProduct[]): Me
       (recent(state?.productAt) && catalogue.find((item) => item.id === state?.productId)) || null,
     askedProduct: recent(state?.askedProductAt),
     fixedPriceSaid: recent(state?.fixedPriceAt),
+    search: (recent(state?.searchAt) && state?.search) || null,
   };
 }
 

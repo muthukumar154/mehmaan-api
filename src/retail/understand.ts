@@ -29,6 +29,8 @@ export interface Understood {
   budget: number | null;
   /** Shipping, COD, exchange, address…: the shop's own information. */
   policy: boolean;
+  /** Only asks about the shop: nothing went wrong, so nobody has to step in. */
+  shopQuestion: boolean;
   price: boolean;
   stock: boolean;
   sizes: boolean;
@@ -122,6 +124,31 @@ export const isProductNoun = (word: string) => PRODUCT_WORD_SET.has(word) && !AN
 
 export const isKnownWord = (word: string) => KNOWN.has(word);
 
+/** Words worth reading through a typing mistake. */
+const OFTEN_MISTYPED =
+  'price prices colour colours color colors photo photos available discount'.split(' ');
+/** Real words one letter away from those: a "prince cut" blouse has no price. */
+const NOT_A_TYPO = words('prince prime pride');
+
+/** One letter wrong, missing, added, or two swapped. */
+function oneSlip(a: string, b: string): boolean {
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start += 1;
+  const [restA, restB] = [a.slice(start), b.slice(start)];
+  return (
+    restA.slice(1) === restB.slice(1) ||
+    restA.slice(1) === restB ||
+    restA === restB.slice(1) ||
+    (restA.length > 1 && restA[1] + restA[0] + restA.slice(2) === restB)
+  );
+}
+
+/** "prise" is "price". The first letter is nearly always right. */
+function corrected(word: string, own: Set<string>): string {
+  if (word.length < 4 || KNOWN.has(word) || NOT_A_TYPO.has(word) || own.has(word)) return word;
+  return OFTEN_MISTYPED.find((right) => right[0] === word[0] && oneSlip(word, right)) ?? word;
+}
+
 const BULK_FROM = 5;
 
 const RULES = {
@@ -165,6 +192,19 @@ function asksAboutExchange(said: string): boolean {
   return MAY_I.test(said) && !DO_IT.test(said) && !DOES_NOT_FIT.test(said);
 }
 
+const QUESTION =
+  /\b(what|whats|which|when|where|how|do|does|is|are|can|could|will|policy|policies|rule|rules|kya|kab|kaise|kahan|kaha|kitna|kitne|kitni|enna|eppo|eppadi|enga|evlo|iruka|irukka|irukuma|mudiyuma|pannalama|milega|milegi|hoga|hogi)\b/;
+/** About an order or a purchase of their own. */
+const THEIRS = /\b(my|mine|mera|mere|meri|ennoda|enoda|order|ordered)\b/;
+
+/** A plain question about the shop, which the assistant can stay on for. */
+function onlyAsksAboutShop(said: string): boolean {
+  return (
+    QUESTION.test(said) &&
+    ![THEIRS, SURELY_WRONG, HAPPENED, DO_IT, DOES_NOT_FIT].some((rule) => rule.test(said))
+  );
+}
+
 const BARGAIN =
   /\b(discount|discounts|bargain|negotiable|negotiate|costly|expensive|mehnga|mehenga|mahanga|kammi|korach\w*|koracha|kuraichi\w*|kurainga|kuraiyum\w*|concession|offer|offers)\b|\b(best|final|last|lowest|fixed) (price|rate)\b|\b(reduce|lower|less) (the |your |it|price|rate|pann\w*|kar\w*)\b|\b(price|rate) (less|kam|reduce|jyada|zyada|jaasti|adhigam)\b|\b(thoda|kuch) (kam|less)\b|\bkam (karo|kar|kijiye|karna|karke|karenge|kardo|hoga)\b|\bjaasti\b|\btoo (much|high|costly)\b/;
 /** "1500 se kam", "less than 1500", "1500 kulla": a budget, not bargaining. */
@@ -202,10 +242,12 @@ export function understand(
   knownColours: string[] = [],
 ): Understood {
   // "1,500" is one number.
-  const said = phrase(text.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')).replace(
+  const typed = phrase(text.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')).replace(
     / i (ll|ve|m) /g,
     ' i$1 ',
   );
+  const own = new Set(phrase([...knownSizes, ...ownTypes, ...knownColours].join(' ')).split(' '));
+  const said = typed.replace(/[^ ]+/g, (word) => corrected(word, own));
   const tokens = said.trim().split(' ').filter(Boolean);
   const budget = BUDGET.exec(said);
   const policy = POLICY.test(said);
@@ -237,6 +279,7 @@ export function understand(
     bargaining: !budget && BARGAIN.test(said),
     budget: budget ? Number(budget[1] ?? budget[2]) : null,
     policy,
+    shopQuestion: policy && !handoff && onlyAsksAboutShop(said),
     price:
       !policy &&
       /\b(price|prices|cost|rate|rates|amount|how much|kitna|kitne|kitni|evlo|evalo|evvalavu|vilai|rs)\b/.test(
