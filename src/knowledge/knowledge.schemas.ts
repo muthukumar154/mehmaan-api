@@ -24,6 +24,11 @@ export const ingestSourceSchema = z.object({
 
 export type IngestSourceBody = z.infer<typeof ingestSourceSchema>;
 
+/** Staff's corrections to the text read from an uploaded document. */
+export const documentTextSchema = ingestSourceSchema.pick({ type: true, title: true, body: true });
+
+export type DocumentTextBody = z.infer<typeof documentTextSchema>;
+
 const booleanFlag = z
   .union([z.boolean(), z.string()])
   .optional()

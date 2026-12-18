@@ -22,10 +22,12 @@ import { KnowledgeRepository } from './knowledge.repository';
  * Writes hotel knowledge into Supabase.
  *
  * A source is identified by (hotelId, externalKey). Re-ingesting identical
- * content is a no-op; changed content becomes a new version, and the previous
- * version is retired in the same transaction that activates the new one. That
+ * content is a no-op; changed content becomes a new version, and the older
+ * versions are deleted in the same transaction that activates the new one. That
  * gives atomic cut-over: a guest question never sees a half-indexed document,
- * and the old version keeps serving until the new one is complete.
+ * and the old version keeps serving until the new one is complete. Only the
+ * live version (plus any newer one still processing) is kept; an old version's
+ * uploaded file is deleted from storage once no remaining version uses it.
  *
  * Two ways in, one way through:
  * - `enqueue` / `enqueueDocument` (staff edits, uploads, gap answers) create a
@@ -69,6 +71,15 @@ export interface IngestDocumentInput {
   fileName: string;
   /** Required to put a new file on a key that already exists. */
   replace: boolean;
+}
+
+export interface EditDocumentTextInput {
+  hotelId: string;
+  externalKey: string;
+  type: KbSourceType;
+  title: string;
+  body: string;
+  editedBy?: string;
 }
 
 export interface IngestSourceResult {
@@ -214,6 +225,52 @@ export class IngestionService {
     return { sourceId: source.id, version: source.version, status: 'queued' };
   }
 
+  /**
+   * Saves staff's corrections to the text read from an uploaded document as a
+   * new version. The version keeps the original file, so it can still be
+   * downloaded, but is answered from the edited text: `sourceText` prefers
+   * `body` to the file. Replacing the file later reads the new file afresh.
+   */
+  async editDocumentText(input: EditDocumentTextInput): Promise<EnqueueResult> {
+    const latest = await this.repo.findLatestSource(input.hotelId, input.externalKey);
+    if (!latest || latest.status === 'removed') throw new NotFoundException('Source not found.');
+    const metadata = asRecord(latest.metadata);
+    const file = asRecord(metadata.file);
+    if (typeof file.storageKey !== 'string') {
+      throw new BadRequestException('This source is written text. Save it as text instead.');
+    }
+
+    const prepared = this.prepareText({ ...input, externalKey: latest.externalKey });
+    if (this.isCurrent(latest, prepared.contentHash)) {
+      return { sourceId: latest.id, version: latest.version, status: 'reused' };
+    }
+    if (latest.status === 'processing') {
+      // A double-click on Save: answer with the version already on its way.
+      if (readMetadataString(metadata, 'contentHash') === prepared.contentHash) {
+        return { sourceId: latest.id, version: latest.version, status: 'queued' };
+      }
+      throw new BadRequestException(
+        'This document is still being read. Edit it once it has finished.',
+      );
+    }
+    if (typeof metadata.body !== 'string' || !metadata.body.trim()) {
+      throw new BadRequestException(
+        'No text was read from this document yet, so there is nothing to edit. Replace the file or retry it.',
+      );
+    }
+
+    const source = await this.createVersion(input, latest, {
+      file,
+      body: prepared.body,
+      contentHash: prepared.contentHash,
+      textEdited: true,
+      editedBy: input.editedBy ?? null,
+      editedAt: new Date().toISOString(),
+    });
+    await this.repo.enqueueJob(source.id, input.hotelId);
+    return { sourceId: source.id, version: source.version, status: 'queued' };
+  }
+
   /** Puts the newest failed version of a key back in the queue. */
   async retry(hotelId: string, externalKey: string): Promise<EnqueueResult> {
     const latest = await this.repo.findLatestSource(hotelId, externalKey);
@@ -278,11 +335,12 @@ export class IngestionService {
       embeddingModel: this.embeddings.model,
     });
 
-    const outcome = await this.repo.promoteSource({
+    const { outcome, staleFiles } = await this.repo.promoteSource({
       hotelId: source.hotelId,
       externalKey: source.externalKey,
       sourceId: source.id,
     });
+    await this.removeFiles(staleFiles);
 
     if (outcome === 'active') {
       await this.knowledgeChanged(source.hotelId);
@@ -340,6 +398,20 @@ export class IngestionService {
     const retiredVersions = await this.repo.deactivateSource(hotelId, externalKey);
     if (retiredVersions > 0) await this.knowledgeChanged(hotelId);
     return { retiredVersions };
+  }
+
+  /**
+   * Deletes uploaded files that belonged only to deleted versions.
+   * Best-effort: the versions are already gone, and a file left behind costs
+   * storage, not correctness.
+   */
+  private async removeFiles(storageKeys: string[]): Promise<void> {
+    if (!this.storage) return;
+    for (const key of storageKeys) {
+      await this.storage.remove(key).catch((error: Error) => {
+        this.logger.warn(`Could not delete old knowledge file ${key}: ${error.message}`);
+      });
+    }
   }
 
   /** Streams a source's original file, for download. Null when it has none. */
