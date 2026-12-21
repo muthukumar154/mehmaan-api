@@ -50,7 +50,7 @@ export function photoPrompt(types: ShopType[]): string {
     '6. "name": 2 to 5 words in English, as a shop would write it, with the colour only when every photo shows the same colour. Example: "Floral Anarkali Kurti".',
     '7. "description": one short sentence about the look.',
     '8. "colours": one entry for each photo, in order: the main colour in 1 to 3 words, such as "Maroon" or "White and Green". Use the same word for the same colour.',
-    '9. Set "isProduct" to false when the photos show no product that fits a shop for clothes, jewellery, bags or shoes.',
+    '9. Set "isProduct" to false only when the photos show no clothes, jewellery, bags, shoes or accessories at all. A product that fits no type is still a product: keep "isProduct" true, use null for "type", and give its "name".',
     '',
     'OUTPUT',
     'Exactly one JSON object: {"isProduct": true, "type": "...", "name": "...", "description": "...", "colours": ["..."], "details": {"key": "value"}}',

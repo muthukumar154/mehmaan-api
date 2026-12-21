@@ -29,6 +29,10 @@ for (const text of [
   'Red colour iruka',
   'COD available?',
   '@meena_fashions how much',
+  'WhatsApp me the price',
+  'Send me this post price',
+  'Any offer or promotion on this?',
+  'Is the link in bio?',
 ]) {
   void test(`comments: "${text}" is a question`, () => {
     assert.ok(commentAsks(text));
@@ -45,6 +49,13 @@ for (const text of [
   '🔥🔥',
   '',
   'Thanks',
+  'SeNd mE ThIs PoSt on WhatsApp link in bio',
+  'Send pic for promotion',
+  'DM us to get featured 💫',
+  '𝗗𝗠 𝗳𝗼𝗿 𝗽𝗿𝗼𝗺𝗼𝘁𝗶𝗼𝗻',
+  'Promote it on @fashion_page',
+  'Earn money daily, DM me',
+  'Best price here https://spam.example',
 ]) {
   void test(`comments: "${text}" is left alone`, () => {
     assert.equal(commentAsks(text), null);

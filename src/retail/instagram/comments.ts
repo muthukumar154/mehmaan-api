@@ -16,10 +16,21 @@ export const PRIVATE_REPLY_DAYS = 7;
 const ASKS =
   /\b(?:dm|pm|inbox|details?|detail pls|info|interested|intrested|link|order|pp|pls price|price pls|how much|kitne ka|kitna|kitne|evvalo|evlo|evvalavu|evalo|enna vilai|vilai|rate|cost|avl|available|availability|stock|size|sizes|colou?rs?|shipping|cod|delivery)\b/i;
 const MENTION = /@[\w.]+/g;
+/** Promotion under a shop's post: it uses the customers' words ("DM", "price"). */
+const SPAM = [
+  /https?:|www\.|\bwa\.me\b|\bt\.me\b/i,
+  /\b(?:in|on|check|see|visit) (?:my |our |the )?(?:bio|profile)\b(?!\s*\?)/i,
+  /\b(?:dm|send|share|message|inbox|want)\b.{0,40}\b(?:promot(?:e|ed|ion)s?|collab\w*|featured?|shout ?out)\b/i,
+  /\bpromote (?:it|this|your)\b/i,
+  /\b(?:grow|gain|get|buy|free) (?:your |more |real )?(?:followers|likes)\b/i,
+  /\b(?:earn (?:money|daily|online)|work from home|part[- ]time job)\b/i,
+];
 
 export function commentAsks(text: string | null | undefined): Understood | null {
-  const words = (text ?? '').replace(MENTION, ' ').trim();
+  // NFKC: spam is often written in "fancy" letters.
+  const words = (text ?? '').normalize('NFKC').replace(MENTION, ' ').trim();
   if (!/\p{L}/u.test(words) && !words.includes('?')) return null; // emojis, tags
+  if (SPAM.some((pattern) => pattern.test(words))) return null;
   const asked = understand(words);
   const product =
     asked.price ||
