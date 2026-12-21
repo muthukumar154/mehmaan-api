@@ -304,6 +304,8 @@ type ConversationContact {
 type ConversationHandoff {
   requestedAt DateTime?
   reason      String?
+  /// When staff handed the chat back to the assistant.
+  resumedAt DateTime?
 }
 
 type ConversationStay {

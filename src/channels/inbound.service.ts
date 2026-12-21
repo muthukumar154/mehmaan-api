@@ -32,6 +32,7 @@ import { RealtimeService } from '../realtime/realtime.service';
 import { ConfigService } from '../config/config.service';
 import { isGreeting } from '../common/intents';
 import { BOOK_A_ROOM, welcomeMessage } from './welcome';
+import { LOOK_BACK_ROWS, looksAutomated } from './automated-sender';
 import { ContentService } from '../content/content.service';
 import { productChoiceText } from '../retail/product-choice';
 
@@ -195,6 +196,15 @@ export class ChannelInboundService {
       return;
     }
 
+    // Before anything is sent, or the welcome alone could keep a loop going.
+    if (await this.isAutomated(conversation)) {
+      await this.conversations.setHandoff(conversation.id, { reason: 'automatic_replies' });
+      await this.conversations.setBotPaused(conversation.id, true);
+      this.logger.warn(`Chat ${conversation.id} looks automated: paused for staff`);
+      this.publish('conversation.updated', hotel.id, conversation.id);
+      return;
+    }
+
     // A new guest gets the hotel's welcome (text + photo/video/PDF + Book a room
     // and the catalogue buttons) first. It is queued before the reply, and sends
     // are ordered per conversation. A returning guest who only says hello gets
@@ -231,6 +241,22 @@ export class ChannelInboundService {
       welcoming,
       attachment,
     );
+  }
+
+  /** Another bot on the other side. A failed look-up must not cost a reply. */
+  private async isAutomated(conversation: Conversation): Promise<boolean> {
+    try {
+      const rows = await this.messages.listByConversation(conversation.id, {
+        take: LOOK_BACK_ROWS,
+      });
+      // A chat staff turned back on, or resolved, starts counting afresh.
+      const restarts = [conversation.handoff?.resumedAt, conversation.sessionStartedAt];
+      const restarted = Math.max(...restarts.map((at) => at?.getTime() ?? 0));
+      return looksAutomated(rows, new Date(), restarted);
+    } catch (error) {
+      this.logger.warn(`Automation check failed: ${(error as Error).message}`);
+      return false;
+    }
   }
 
   /**

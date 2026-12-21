@@ -206,7 +206,7 @@ export class ConversationRepository {
       data: {
         status: 'active',
         botPaused: false,
-        handoff: { requestedAt: null, reason: null },
+        handoff: { requestedAt: null, reason: null, resumedAt: new Date() },
         ownerAttention: null,
       },
     });
@@ -243,7 +243,7 @@ export class ConversationRepository {
         botPaused: false,
         assignedTo: null,
         assignedAt: null,
-        handoff: { requestedAt: null, reason: null },
+        handoff: { requestedAt: null, reason: null, resumedAt: new Date() },
         messages: { set: [] },
         context: null,
         facts: null,
@@ -276,7 +276,7 @@ export class ConversationRepository {
         botPaused: false,
         assignedTo: null,
         assignedAt: null,
-        handoff: { requestedAt: null, reason: null },
+        handoff: { requestedAt: null, reason: null, resumedAt: new Date() },
         ownerAttention: null,
       },
     });
