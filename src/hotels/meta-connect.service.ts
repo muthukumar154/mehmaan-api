@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common';
 import type { Hotel } from '../generated/prisma-mongo';
 import { ConfigService } from '../config/config.service';
+import { industryOf } from './industry';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { HotelSecretService } from './hotel-secret.service';
 import { MetaAppService, type MetaAppCredentials } from './meta-app.service';
@@ -43,6 +44,8 @@ export const WEBHOOK_PATHS = {
 
 const APP_OBJECT = { whatsapp: 'whatsapp_business_account', instagram: 'instagram' } as const;
 const IG_SCOPES = ['instagram_basic', 'instagram_manage_messages'];
+/** Shops answer questions under their posts; hotels do not need it. */
+const IG_COMMENT_SCOPE = 'instagram_manage_comments';
 
 interface PhoneInfo {
   id?: string;
@@ -79,6 +82,8 @@ interface DebugToken {
 
 /** Instagram webhook fields: DMs, and the postbacks card buttons send. */
 const INSTAGRAM_FIELDS = ['messages', 'messaging_postbacks'];
+const instagramFields = (hotel: Hotel) =>
+  industryOf(hotel) === 'retail' ? [...INSTAGRAM_FIELDS, 'comments'] : INSTAGRAM_FIELDS;
 
 @Injectable()
 export class MetaConnectService {
@@ -177,11 +182,15 @@ export class MetaConnectService {
 
     if (!credentials || !phoneNumberId) {
       checks.push(
-        fail(
-          'credentials',
-          'Credentials',
-          'Add the phone number id and access token, then connect.',
-        ),
+        !credentials
+          ? fail('token', 'Token', 'No access token is saved. Paste one, then save.')
+          : fail(
+              'number',
+              'Phone number id',
+              'The token is saved, but the phone number id is missing. Copy it from Meta app → WhatsApp → API setup, then save.',
+            ),
+        await this.appWebhookCheck('whatsapp', hotel),
+        await this.securityCheck('whatsapp', hotel),
       );
       return result('whatsapp', checks, account);
     }
@@ -247,15 +256,7 @@ export class MetaConnectService {
     }
 
     checks.push(await this.appWebhookCheck('whatsapp', hotel));
-    checks.push(
-      (await this.app.webhookSecret('whatsapp', hotel.id)) && this.config.whatsappVerifyToken
-        ? ok('signature', 'Webhook security', 'App secret and verify token are set.')
-        : fail(
-            'signature',
-            'Webhook security',
-            'Set the Meta app above, and WHATSAPP_VERIFY_TOKEN on the server.',
-          ),
-    );
+    checks.push(await this.securityCheck('whatsapp', hotel));
     if (!hotel.channel.whatsappEnabled) {
       checks.push(warn('enabled', 'Channel', 'WhatsApp is switched off for this hotel.'));
     }
@@ -332,14 +333,24 @@ export class MetaConnectService {
       throw new ConflictException('This Instagram account is already connected to another hotel.');
     }
 
-    try {
-      await this.graph.request(
+    const subscribe = (fields: string[]) =>
+      this.graph.request(
         'POST',
         `${this.igBase}/${account.id}/subscribed_apps`,
         // Postbacks carry card button taps (Explore / Book now).
-        { subscribed_fields: INSTAGRAM_FIELDS.join(',') },
+        { subscribed_fields: fields.join(',') },
         token,
       );
+    try {
+      try {
+        await subscribe(instagramFields(hotel));
+      } catch (error) {
+        // Without the comments permission a shop still gets its DMs; the
+        // status shows what is missing.
+        if (instagramFields(hotel) === INSTAGRAM_FIELDS) throw error;
+        this.logger.warn(`Instagram comments not subscribed for ${hotel.id}: ${message(error)}`);
+        await subscribe(INSTAGRAM_FIELDS);
+      }
     } catch (error) {
       throw new BadRequestException(
         `Could not subscribe the account to the app: ${message(error)}`,
@@ -377,7 +388,15 @@ export class MetaConnectService {
 
     if (!credentials || !accountId) {
       checks.push(
-        fail('credentials', 'Credentials', 'Paste an Instagram access token, then connect.'),
+        !credentials
+          ? fail('token', 'Token', 'No access token is saved. Paste one, then save.')
+          : fail(
+              'account',
+              'Account',
+              'The token is saved, but no account is connected. Press Verify & save: the account id is found from the token.',
+            ),
+        await this.appWebhookCheck('instagram', hotel),
+        await this.securityCheck('instagram', hotel),
       );
       return result('instagram', checks, account);
     }
@@ -395,7 +414,8 @@ export class MetaConnectService {
       );
       return result('instagram', checks, account);
     }
-    const missing = IG_SCOPES.filter((scope) => !info.scopes.includes(scope));
+    const scopes = industryOf(hotel) === 'retail' ? [...IG_SCOPES, IG_COMMENT_SCOPE] : IG_SCOPES;
+    const missing = scopes.filter((scope) => !info.scopes.includes(scope));
     const expiry = info.neverExpires
       ? 'never expires'
       : `expires ${info.expiresAt?.toISOString().slice(0, 10)}`;
@@ -413,7 +433,7 @@ export class MetaConnectService {
         credentials.token,
       );
       const fields = (apps.data ?? []).flatMap((app) => app.subscribed_fields ?? []);
-      const missing = INSTAGRAM_FIELDS.filter((field) => !fields.includes(field));
+      const missing = instagramFields(hotel).filter((field) => !fields.includes(field));
       checks.push(
         !fields.includes('messages')
           ? fail('account', 'Account', 'Not subscribed to messages. Connect again to subscribe it.')
@@ -421,24 +441,24 @@ export class MetaConnectService {
             ? warn(
                 'account',
                 'Account',
-                `DMs are delivered, but card button taps are not (missing ${missing.join(', ')}). Connect again to fix it.`,
+                missing.includes('messaging_postbacks')
+                  ? `DMs are delivered, but card button taps are not (missing ${missing.join(', ')}). Connect again to fix it.`
+                  : 'DMs are delivered, but comments under your posts are not. Allow instagram_manage_comments for the token, then connect again.',
               )
-            : ok('account', 'Account', 'Subscribed to the app: DMs and card taps are delivered.'),
+            : ok(
+                'account',
+                'Account',
+                industryOf(hotel) === 'retail'
+                  ? 'Subscribed to the app: DMs, card taps and comments are delivered.'
+                  : 'Subscribed to the app: DMs and card taps are delivered.',
+              ),
       );
     } catch (error) {
       checks.push(fail('account', 'Account', message(error)));
     }
 
     checks.push(await this.appWebhookCheck('instagram', hotel));
-    checks.push(
-      (await this.app.webhookSecret('instagram', hotel.id)) && this.config.instagramVerifyToken
-        ? ok('signature', 'Webhook security', 'App secret and verify token are set.')
-        : fail(
-            'signature',
-            'Webhook security',
-            'Set the Meta app above, and INSTAGRAM_VERIFY_TOKEN on the server.',
-          ),
-    );
+    checks.push(await this.securityCheck('instagram', hotel));
     if (!hotel.channel.instagramEnabled) {
       checks.push(warn('enabled', 'Channel', 'Instagram is switched off for this hotel.'));
     }
@@ -473,15 +493,22 @@ export class MetaConnectService {
     const handshake = await this.graph.handshake(callbackUrl, verifyToken);
     if (!handshake.ok) throw new BadRequestException(handshake.detail);
 
-    try {
-      await this.graph.request('POST', `${this.base(channel)}/${app.id}/subscriptions`, {
+    const register = (fields: string) =>
+      this.graph.request('POST', `${this.base(channel)}/${app.id}/subscriptions`, {
         object: APP_OBJECT[channel],
         callback_url: callbackUrl,
         verify_token: verifyToken,
-        fields: 'messages',
+        fields,
         include_values: 'true',
         access_token: app.token,
       });
+    try {
+      // Comments reach shops; an app without that permission still gets DMs.
+      if (channel === 'instagram') {
+        await register('messages,comments').catch(() => register('messages'));
+      } else {
+        await register('messages');
+      }
     } catch (error) {
       throw new BadRequestException(`Meta did not accept the webhook: ${message(error)}`);
     }
@@ -513,6 +540,20 @@ export class MetaConnectService {
           value,
         };
       }
+      if (
+        channel === 'instagram' &&
+        industryOf(hotel) === 'retail' &&
+        !fields.includes('comments')
+      ) {
+        return {
+          ...warn(
+            'webhook',
+            'App webhook',
+            'DMs are delivered, but comments are not. Save the webhook again to add comments.',
+          ),
+          value,
+        };
+      }
       if (subscription.active === false) {
         return { ...warn('webhook', 'App webhook', 'Registered but inactive.'), value };
       }
@@ -532,6 +573,21 @@ export class MetaConnectService {
     } catch (error) {
       return fail('webhook', 'App webhook', message(error));
     }
+  }
+
+  private async securityCheck(
+    channel: 'whatsapp' | 'instagram',
+    hotel: Hotel,
+  ): Promise<ConnectionCheck> {
+    const verifyToken =
+      channel === 'whatsapp' ? this.config.whatsappVerifyToken : this.config.instagramVerifyToken;
+    return (await this.app.webhookSecret(channel, hotel.id)) && verifyToken
+      ? ok('signature', 'Webhook security', 'App secret and verify token are set.')
+      : fail(
+          'signature',
+          'Webhook security',
+          `Set the Meta app above, and ${channel.toUpperCase()}_VERIFY_TOKEN on the server.`,
+        );
   }
 
   // ── helpers ──────────────────────────────────────────────────────────
