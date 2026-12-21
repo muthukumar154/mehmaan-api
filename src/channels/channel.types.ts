@@ -54,6 +54,8 @@ export interface InboundTurn {
   choiceId: string | null;
   /** Provider id of the message being replied to (`context.id`). */
   replyToProviderMessageId: string | null;
+  /** Instagram: the shop's post or reel the customer shared into the chat. */
+  sharedPostId?: string | null;
 }
 
 export interface ChannelTarget {

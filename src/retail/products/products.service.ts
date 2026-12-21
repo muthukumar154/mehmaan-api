@@ -247,18 +247,28 @@ export class ProductsService {
     return { code: product.code, product: await this.get(shop, id) };
   }
 
-  /** Every product's code, to match photos by their file name. */
+  /** Every product's code, to match photos by their file name, and its colours. */
   async codes(shop: Pick<Hotel, 'id'>) {
-    return (await this.products.list(shop.id)).map((product) => ({
+    return (await this.all(shop.id)).map((product) => ({
       id: product.id,
       code: product.code,
       name: product.name,
       photos: product.photoFileIds.length,
+      colours: [...new Set(product.variants.map((variant) => variant.colour).filter(Boolean))],
     }));
   }
 
-  /** After the photos it has, so two people adding photos keep both. */
-  async addPhotos(shop: Pick<Hotel, 'id'>, id: string, photoFileIds: string[]) {
+  /**
+   * After the photos it has, so two people adding photos keep both. A photo
+   * may be marked with one of the product's colours; a new colour needs its
+   * sizes, so it is added in the product form.
+   */
+  async addPhotos(
+    shop: Pick<Hotel, 'id'>,
+    id: string,
+    photoFileIds: string[],
+    photoColours: PhotoColour[] = [],
+  ) {
     const product = await this.require(shop.id, id);
     const added = photoFileIds.filter((fileId) => !product.photoFileIds.includes(fileId));
     await this.checkPhotos(shop.id, photoFileIds);
@@ -271,6 +281,25 @@ export class ProductsService {
       );
     }
     await this.files.markLinked(photoFileIds);
+    if (photoColours.length) {
+      const own = new Map(
+        (await this.products.variants(shop.id, [id]))
+          .map((variant) => variant.colour)
+          .filter(Boolean)
+          .map((colour) => [colour.toLowerCase(), colour] as const),
+      );
+      const marks = cleanPhotoColours(photoFileIds, photoColours).flatMap((mark) => {
+        const colour = own.get(mark.colour.toLowerCase());
+        return colour ? [{ fileId: mark.fileId, colour }] : [];
+      });
+      if (marks.length) {
+        const current = await this.require(shop.id, id);
+        const kept = current.photoColours.filter(
+          (mark) => !marks.some((next) => next.fileId === mark.fileId),
+        );
+        await this.products.update(id, { photoColours: [...kept, ...marks] });
+      }
+    }
     return { code: product.code, added: added.length };
   }
 

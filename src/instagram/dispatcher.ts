@@ -6,7 +6,12 @@ import { ChannelSendService } from '../channels/send.service';
 import { JobDispatcherRegistry } from '../jobs/dispatcher.registry';
 import { parseJob } from '../whatsapp/dispatcher';
 import { InstagramChannelAdapter } from './adapter';
+import { CommentReplyService } from '../retail/instagram/comment-reply.service';
 import {
+  INSTAGRAM_COMMENT_JOB,
+  INSTAGRAM_COMMENT_PUBLIC_JOB,
+  instagramCommentJobSchema,
+  instagramCommentPublicJobSchema,
   INSTAGRAM_INBOUND_JOB,
   INSTAGRAM_SEND_JOB,
   instagramInboundJobSchema,
@@ -24,6 +29,7 @@ export class InstagramJobDispatcher implements OnModuleInit {
     private readonly adapter: InstagramChannelAdapter,
     private readonly inbound: ChannelInboundService,
     private readonly send: ChannelSendService,
+    private readonly comments: CommentReplyService,
   ) {}
 
   onModuleInit(): void {
@@ -37,6 +43,18 @@ export class InstagramJobDispatcher implements OnModuleInit {
 
     this.registry.register(INSTAGRAM_SEND_JOB, (payload) =>
       this.send.handle(parseJob(sendJobSchema, payload, INSTAGRAM_SEND_JOB)),
+    );
+
+    this.registry.register(INSTAGRAM_COMMENT_JOB, async (payload) => {
+      const comment = parseJob(instagramCommentJobSchema, payload, INSTAGRAM_COMMENT_JOB);
+      const outcome = await this.comments.handle(comment);
+      this.logger.log(`Comment ${comment.commentId}: ${outcome}`);
+    });
+
+    this.registry.register(INSTAGRAM_COMMENT_PUBLIC_JOB, (payload) =>
+      this.comments.replyInPublic(
+        parseJob(instagramCommentPublicJobSchema, payload, INSTAGRAM_COMMENT_PUBLIC_JOB),
+      ),
     );
 
     this.logger.log('Instagram job handlers registered');

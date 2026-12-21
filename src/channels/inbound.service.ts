@@ -148,6 +148,7 @@ export class ChannelInboundService {
       payload: {
         rawType: turn.rawType,
         mediaType: turn.mediaType,
+        ...(turn.sharedPostId ? { sharedPostId: turn.sharedPostId } : {}),
         ...(enrichment.choice ? { choice: enrichment.choice } : {}),
       },
       createdAt: receivedAt,
@@ -416,6 +417,7 @@ export class ChannelInboundService {
         Boolean(adapter.interactive) && typeof adapter.sendInteractive === 'function',
       bookingForm,
       attachment,
+      sharedPostId: turn.sharedPostId ?? null,
     });
 
     if (result.outboundMessageId) {
@@ -662,7 +664,7 @@ export class ChannelInboundService {
 /** How far back a booking form's typing indicator looks for the guest's message. */
 const TYPING_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
-type AnswerTurn = Pick<InboundTurn, 'text' | 'channel' | 'userId'> & {
+type AnswerTurn = Pick<InboundTurn, 'text' | 'channel' | 'userId' | 'sharedPostId'> & {
   providerMessageId: string | null;
 };
 

@@ -11,6 +11,7 @@ import { completeStructured } from '../llm/structured';
 import { observe } from '../observability/tracing';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
+import { InstagramPostRepository } from '../prisma/mongo/repositories/instagram-post.repository';
 import { browse, unknownCode, type Found } from './browse';
 import { replyLanguage, type Lang } from './language';
 import { matchProducts } from './product-match';
@@ -64,6 +65,8 @@ interface Answer {
   handoff?: OwnerReason;
   /** The shop must answer this, but the assistant stays on. */
   ownerAttention?: boolean;
+  /** What the owner is told, when not the customer's own words. */
+  attentionNote?: string;
   content?: ContentPayload | null;
   options?: ReplyDecision['options'];
   memory?: Partial<RetailState>;
@@ -90,6 +93,7 @@ export class RetailTurnService {
     private readonly products: ProductsService,
     private readonly retrieval: RetrievalService,
     private readonly models: ModelService,
+    private readonly posts: InstagramPostRepository,
   ) {}
 
   async run(input: TurnInput): Promise<TurnResult> {
@@ -149,7 +153,10 @@ export class RetailTurnService {
       });
     }
     if (answer.ownerAttention) {
-      await this.conversations.setOwnerAttention(conversation.id, input.text.trim().slice(0, 300));
+      await this.conversations.setOwnerAttention(
+        conversation.id,
+        (answer.attentionNote ?? input.text.trim()).slice(0, 300),
+      );
     }
     if (handoffReason) {
       await this.conversations.setHandoff(conversation.id, { reason: handoffReason });
@@ -174,7 +181,7 @@ export class RetailTurnService {
       degraded: answer.degraded ?? [],
       provider: answer.provider ?? 'none',
       model: answer.model ?? 'retail-rules',
-      knowledgeGapWorthy: answer.ownerAttention === true,
+      knowledgeGapWorthy: answer.ownerAttention === true && !answer.attentionNote,
       inquiryId: null,
       content,
       link: null,
@@ -198,13 +205,18 @@ export class RetailTurnService {
     const memory = remember(conversation, catalogue);
 
     const match = matchProducts(input.text, catalogue);
-    const named = match.products.length === 1 ? match.products[0] : null;
+    // A shared post of the shop's names its product, as a code would.
+    const link = input.sharedPostId ? await this.posts.find(shop.id, input.sharedPostId) : null;
+    const shared = link ? catalogue.find((item) => item.id === link.productId) : undefined;
+    const named = match.products.length === 1 ? match.products[0] : (shared ?? null);
+    const unknownPost = Boolean(input.sharedPostId) && !shared;
     const wrongCode = match.products.length ? null : unknownCode(input.text, catalogue);
     // A photo, a post or another code is not the product discussed before.
-    const carried = match.products.length || input.attachment || wrongCode ? null : memory.product;
+    const carried =
+      match.products.length || shared || input.attachment || wrongCode ? null : memory.product;
     const product = named ?? carried;
     const asked = understand(
-      named || match.products.length ? match.rest : input.text,
+      match.products.length ? match.rest : input.text,
       product?.variants.map((variant) => variant.size),
       catalogue.filter((item) => item.typeInfo.custom).map((item) => item.typeInfo.label),
       product?.variants.map((variant) => variant.colour),
@@ -224,7 +236,8 @@ export class RetailTurnService {
     }
 
     if (asked.greeting) return { reply: t.welcome(shop.name), intent: 'smalltalk' };
-    if (asked.closing && !input.attachment) return { reply: t.closing(), intent: 'smalltalk' };
+    if (asked.closing && !input.attachment && !shared)
+      return { reply: t.closing(), intent: 'smalltalk' };
 
     // 3. A code the shop does not have, or products described in words.
     if (wrongCode && !asked.policy) {
@@ -234,7 +247,7 @@ export class RetailTurnService {
         memory: { productId: null, productAt: null, askedProductAt: new Date() },
       };
     }
-    if (!match.products.length && !asked.policy && !input.attachment) {
+    if (!match.products.length && !shared && !asked.policy && !input.attachment) {
       const found = browse(input.text, catalogue, carried, memory.search);
       if (found) return this.found(shop, found, lang);
     }
@@ -271,6 +284,15 @@ export class RetailTurnService {
         reply: input.attachment ? t.cannotSee() : t.askProduct(),
         intent: 'other',
         memory: { askedProductAt: new Date() },
+        // The owner can link the post, so the next customer gets an answer.
+        ...(unknownPost
+          ? {
+              ownerAttention: true,
+              attentionNote: link
+                ? `Shared a post whose product is hidden (post ${input.sharedPostId}). Open the product and turn on “Show to customers”.`
+                : `Shared a post that is not linked to a product (post ${input.sharedPostId}). Link it from Products → Import from Instagram.`,
+            }
+          : {}),
       };
     }
 
@@ -574,7 +596,7 @@ export class RetailTurnService {
 
 type StoredTurn = Conversation['messages'][number];
 
-const EMPTY_STATE: RetailState = {
+export const EMPTY_STATE: RetailState = {
   productId: null,
   productAt: null,
   askedProductAt: null,

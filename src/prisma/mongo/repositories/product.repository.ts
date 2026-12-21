@@ -115,6 +115,7 @@ export class ProductRepository {
   async delete(hotelId: string, id: string): Promise<void> {
     await this.client.product.deleteMany({ where: { hotelId, id } });
     await this.client.productVariant.deleteMany({ where: { hotelId, productId: id } });
+    await this.client.instagramPost.deleteMany({ where: { hotelId, productId: id } });
   }
 
   // ── Colours and sizes ───────────────────────────────────────────────

@@ -656,3 +656,50 @@ void test('a chest measurement is answered as chest', async () => {
   assert.match(lastReply(flow).text, /chest 40/i);
   assert.doesNotMatch(lastReply(flow).text, /bust/i);
 });
+
+// ── Shared Instagram posts ─────────────────────────────────────────────
+
+const SHARED = { kind: 'media' as const, rawType: 'ig_post', mediaType: 'ig_post' };
+
+void test('a shared post that is linked names its product', async () => {
+  const posts: Record<string, string> = {};
+  const { flow, anarkali } = await sampleShop({ posts });
+  posts['18000000000000001'] = anarkali.id;
+  await flow.send(null, { ...SHARED, sharedPostId: '18000000000000001' });
+  const card = lastReply(flow);
+  assert.match(card.text, /Blue Anarkali/);
+  assert.doesNotMatch(card.text, /can't open photos/);
+  // "Price?" afterwards is about the same product.
+  await flow.send('Price?');
+  assert.match(lastReply(flow).text, /1,299/);
+  assert.deepEqual(flow.attention, []);
+});
+
+void test('a shared post with a question is answered about its product', async () => {
+  const posts: Record<string, string> = {};
+  const { flow, anarkali } = await sampleShop({ posts });
+  posts['18000000000000001'] = anarkali.id;
+  await flow.send('XL available?', { ...SHARED, sharedPostId: '18000000000000001' });
+  assert.match(lastReply(flow).text, /XL/);
+  assert.doesNotMatch(lastReply(flow).text, /can't open photos/);
+});
+
+void test('a shared post that is not linked asks for the code and tells the owner', async () => {
+  const { flow } = await sampleShop({ posts: {} });
+  await flow.send(null, { ...SHARED, sharedPostId: '18000000000000009' });
+  assert.match(lastReply(flow).text, /can't open photos/);
+  assert.equal(flow.attention.length, 1);
+  assert.match(flow.attention[0], /not linked/);
+  assert.ok(!flow.calls.includes('knowledge-gap'), 'no empty question for Shop info');
+  assert.deepEqual(flow.handoffs, []);
+});
+
+void test('a shared post of a hidden product: the owner is told to show it', async () => {
+  const posts: Record<string, string> = {};
+  const { flow, service, shop, anarkali } = await sampleShop({ posts });
+  posts['18000000000000009'] = anarkali.id;
+  await service.update(shop, anarkali.id, { active: false });
+  await flow.send(null, { ...SHARED, sharedPostId: '18000000000000009' });
+  assert.doesNotMatch(lastReply(flow).text, /₹|Anarkali/);
+  assert.match(flow.attention[0], /hidden.*Show to customers/);
+});

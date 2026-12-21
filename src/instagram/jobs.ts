@@ -25,6 +25,7 @@ export const instagramInboundJobSchema = z.object({
   rawType: z.string(),
   // Optional so jobs queued before quick replies existed still parse.
   choiceId: z.string().nullable().optional(),
+  sharedPostId: z.string().nullable().optional(),
 });
 
 export type InstagramInboundJobPayload = z.infer<typeof instagramInboundJobSchema>;
@@ -44,6 +45,7 @@ export function toInstagramJobPayload(
     mediaType: message.mediaType,
     rawType: message.rawType,
     choiceId: message.choiceId,
+    sharedPostId: message.sharedPostId,
   };
 }
 
@@ -65,5 +67,28 @@ export function instagramToInboundTurn(payload: InstagramInboundJobPayload): Inb
     rawType: payload.rawType,
     choiceId: payload.choiceId ?? null,
     replyToProviderMessageId: null,
+    sharedPostId: payload.sharedPostId ?? null,
   };
 }
+
+export const INSTAGRAM_COMMENT_JOB = 'instagram.comment';
+export const INSTAGRAM_COMMENT_PUBLIC_JOB = 'instagram.comment_public';
+
+export const instagramCommentJobSchema = z.object({
+  hotelId: z.string().min(1),
+  accountId: z.string().min(1),
+  commentId: z.string().min(1),
+  mediaId: z.string().min(1),
+  text: z.string(),
+  fromId: z.string().min(1),
+  username: z.string().nullable(),
+  receivedAt: z.string().min(1),
+});
+export type InstagramCommentJobPayload = z.infer<typeof instagramCommentJobSchema>;
+
+/** The public "Sent you a DM" reply, queued after the private reply went out. */
+export const instagramCommentPublicJobSchema = z.object({
+  hotelId: z.string().min(1),
+  commentId: z.string().min(1),
+  text: z.string().min(1),
+});

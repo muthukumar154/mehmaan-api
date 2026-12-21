@@ -159,3 +159,15 @@ void test('OpenAI and Gemini both get the photo', async (t) => {
   assert.ok(bodies[0].includes(`"url":"data:image/png;base64,${data}"`));
   assert.ok(bodies[1].includes(`"inlineData":{"mimeType":"image/png","data":"${data}"}`));
 });
+
+void test('the owner is told why the photo filled nothing', async () => {
+  const read = (answer: unknown, type: string | null = null) =>
+    photoReader(answer).service.read(SHOP, [PHOTO], type);
+  await assert.rejects(
+    read({ ...ANSWER, type: 'null', name: 'Grey Paisley Shawl' }),
+    /“Grey Paisley Shawl”.*none of your product types/,
+  );
+  await assert.rejects(read({ ...ANSWER, isProduct: false }, 'kurti'), /doesn't look like “Kurti/);
+  await assert.rejects(read({ ...ANSWER, isProduct: false }), /No product was found/);
+  await assert.rejects(read(new Error('timeout')), /did not answer. Try again/);
+});

@@ -19,6 +19,7 @@ import {
   photoAnswerSchema,
   photoPrompt,
   type PhotoAnswer,
+  noMatch,
   type PhotoDetails,
 } from './photo-details';
 import { ProductsService } from './products.service';
@@ -26,7 +27,7 @@ import { ProductsService } from './products.service';
 /** Each one is a paid call. */
 export const PHOTO_FILLS_PER_DAY = 100;
 
-const UNREADABLE = "Couldn't read these photos. Please type the details.";
+const BUSY = 'The photo reader did not answer. Try again, or type the details.';
 
 /** "Fill from photo" in the product form. Saves nothing. */
 @Injectable()
@@ -78,10 +79,12 @@ export class PhotoDetailsService {
       answer = result.value;
     } catch (error) {
       this.logger.warn(`Photo details failed: ${(error as Error).message}`);
-      throw new ServiceUnavailableException(UNREADABLE);
+      throw new ServiceUnavailableException(BUSY);
     }
     const details = checkedDetails(typeId ? { ...answer, type: typeId } : answer, types, photoIds);
-    if (!details) throw new UnprocessableEntityException(UNREADABLE);
+    if (!details) {
+      throw new UnprocessableEntityException(noMatch(answer, typeId ? types[0].label : null));
+    }
     return details;
   }
 
