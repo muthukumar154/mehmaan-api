@@ -80,6 +80,15 @@ fails with P2031.
 |---|---|
 | `pnpm start:dev` | Watch-mode API, plus an ngrok tunnel when `NGROK_DOMAIN` is set (Ctrl+C stops both) |
 | `pnpm start:dev:no-tunnel` | Watch-mode API only |
+
+Both use `.env.dev` before `.env`. Give `MONGODB_URL` there a database of your own
+(`…/mehmaan_dev`): servers on one database share its job queue, so a deployed
+server would answer some of your test messages. Other commands (`db:*`,
+`admin:*`) read `.env`; for the dev database, run the script itself, for example
+`node --env-file=.env.dev -r ts-node/register -r tsconfig-paths/register scripts/db/mongo-indexes.ts`.
+
+| Command | Purpose |
+|---|---|
 | `pnpm build` | Compile to `dist/` (also copies generated Prisma clients) |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm lint` / `pnpm lint:fix` | ESLint + Prettier |
@@ -706,6 +715,15 @@ rename an id); each shop switches on the ones it sells and can add its own
 (`ShopProductTypes`, one document per shop). Expected
 replies are in `scripts/test/support/shop-messages.ts`: add real customer
 messages there. `pnpm db:indexes` creates the unique index on product codes.
+
+**Fill from photo** (`photo-details*.ts`): a vision model suggests only what is
+visible. `checkedDetails` drops fabric, prices and anything that is not on the
+shop's lists, so the rule above holds. 100 uses per shop and day (`AiUsage`).
+
+**Import** (`import*.ts`): the browser reads the Excel or CSV file and sends text
+cells. `products/import/check` plans it and saves nothing; `products/import`
+saves 50 products at a time and checks them again. Codes are given out in the
+check, so a batch sent twice doubles nothing.
 
 ## Conversational booking (enquiry-only)
 

@@ -6,6 +6,7 @@ import {
   type ProductVariant,
   type SizeChartRow,
 } from '../../../src/generated/prisma-mongo';
+import { ProductImportService } from '../../../src/retail/products/import.service';
 import type { CustomType } from '../../../src/retail/products/product-types';
 import {
   ProductsService,
@@ -111,6 +112,27 @@ export function fakeCatalogue() {
       products.push(product);
       return Promise.resolve(product);
     },
+    createMany: async (
+      hotelId: string,
+      rows: Array<{ product: Product; variants: Array<Partial<ProductVariant>> }>,
+    ) => {
+      const taken: number[] = [];
+      for (const [index, row] of rows.entries()) {
+        try {
+          const { id } = await repo.create(hotelId, row.product);
+          await repo.createVariants(hotelId, id, row.variants);
+        } catch {
+          taken.push(index);
+        }
+      }
+      return taken;
+    },
+    addPhotos: (_hotelId: string, id: string, fileIds: string[], max: number) => {
+      const product = products.find((p) => p.id === id) as Product;
+      if (product.photoFileIds.length + fileIds.length > max) return Promise.resolve(false);
+      product.photoFileIds = [...product.photoFileIds, ...fileIds];
+      return Promise.resolve(true);
+    },
     update: (id: string, data: Partial<Product>) =>
       Promise.resolve(Object.assign(products.find((p) => p.id === id) as Product, data)),
     delete: (hotelId: string, id: string) => {
@@ -183,5 +205,6 @@ export function fakeCatalogue() {
     files as never,
     { mediaUrl: (id: string, name: string) => `https://shop.test/media/${id}/${name}` } as never,
   );
-  return { service, linked };
+  const imports = new ProductImportService(service, repo as never);
+  return { service, imports, linked };
 }

@@ -25,6 +25,8 @@ const ROUTER_MARKER = 'ROUTER CLASSIFIER';
 const VERIFIER_MARKER = 'GROUNDING VERIFIER';
 /** Must match SHOP_ANSWER_MARKER in src/retail/shop-answer.ts. */
 const SHOP_ANSWER_MARKER = 'SHOP ASSISTANT';
+/** Must match PHOTO_MARKER in src/retail/products/photo-details.ts. */
+const PHOTO_MARKER = 'PRODUCT PHOTO';
 /** Must match JUDGE_MARKER in src/agent/judge.ts. */
 const JUDGE_MARKER = 'REPLY JUDGE';
 
@@ -65,6 +67,18 @@ export function fakeCompletion(request: CompletionRequest): string {
     });
   }
 
+  // Product details from photos: the same kurti whatever the photo shows.
+  if (request.system.startsWith(PHOTO_MARKER)) {
+    return JSON.stringify({
+      isProduct: true,
+      type: 'kurti',
+      name: 'Blue Floral Kurti',
+      description: 'Blue kurti with a small white flower print.',
+      colours: ['Blue'],
+      details: { pattern: 'Floral print', sleeve: '3/4', fabric: 'Cotton' },
+    });
+  }
+
   // A shop's own information: the first line that shares a word with the question.
   if (request.system.startsWith(SHOP_ANSWER_MARKER)) {
     const material = request.system.slice(request.system.lastIndexOf('\nMATERIAL\n') + 10);
@@ -74,7 +88,11 @@ export function fakeCompletion(request: CompletionRequest): string {
       .find(
         (text) => /[.!]$/.test(text.trim()) && asked.some((w) => text.toLowerCase().includes(w)),
       );
-    return JSON.stringify({ answered: Boolean(line), reply: line ?? '', needsOwner: false });
+    return JSON.stringify({
+      answered: line ? 'all' : 'none',
+      reply: line ?? '',
+      needsOwner: false,
+    });
   }
 
   // The orchestrator's router: pick the agent that owns the keyword intent.

@@ -73,7 +73,7 @@ void test('a question for the owner does not silence the assistant', async () =>
 void test("shop info is answered from the shop's text, in the customer's language", async () => {
   const { flow } = await sampleShop({
     info: 'Cash on delivery is available up to ₹3,000. Shipping is ₹80.',
-    shopModel: () => ({ answered: true, reply: 'Haan ji, COD ₹3000 tak available hai.' }),
+    shopModel: () => ({ answered: 'all', reply: 'Haan ji, COD ₹3000 tak available hai.' }),
   });
   await flow.send('COD hai kya?');
   assert.equal(lastReply(flow).text, 'Haan ji, COD ₹3000 tak available hai.');
@@ -83,9 +83,96 @@ void test("shop info is answered from the shop's text, in the customer's languag
   assert.doesNotMatch(flow.prompts[0], /hotel/i);
 });
 
+void test('half an answer is sent, and the rest is left for the owner', async () => {
+  const { flow } = await sampleShop({
+    shopModel: () => ({ answered: 'some', reply: 'It is silk.' }),
+  });
+  await flow.send('SAR-101');
+  await flow.send('is it pure silk? will it fade after washing?');
+  assert.equal(
+    lastReply(flow).text,
+    "It is silk. I'll check the rest with Meena Fashions and confirm it here.",
+  );
+  assert.deepEqual(flow.attention, ['is it pure silk? will it fade after washing?']);
+  assert.deepEqual(flow.handoffs, []);
+  assert.equal(flow.conversation.botPaused, false);
+});
+
+void test('the one that fits but is sold out in that colour is named and comes first', async () => {
+  const { flow, service, shop } = await sampleShop();
+  const saree = (name: string, occasion: string, price: number, red: boolean, other = 'Blue') =>
+    service.create(
+      shop,
+      productInput({
+        type: 'saree',
+        name,
+        price,
+        attributes: { occasion },
+        variants: [
+          { colour: 'Red', size: 'Free size', inStock: red },
+          { colour: other, size: 'Free size' },
+        ],
+      }),
+    );
+  await saree('Brocade Saree', 'Wedding', 549_900, false);
+  await saree('Cotton Saree', 'Daily wear', 114_900, true);
+  await saree('Bridal Saree', 'Wedding', 999_900, false);
+
+  await flow.send('red saree for wedding under 6000');
+  const { text } = lastReply(flow);
+  assert.match(text, /^Sorry, Brocade Saree \(SAR-102\) is sold out in Red\. You may like these/);
+  assert.match(text, /\n• Brocade Saree/);
+  assert.match(text, /Cotton Saree · SAR-103 · ₹1,149 · Red/);
+
+  // Red is there when nothing else is asked for.
+  await flow.send('red saree');
+  assert.doesNotMatch(lastReply(flow).text, /sold out/);
+});
+
+void test('the model cannot hand over a plain question about the shop', async () => {
+  for (const question of [
+    'What is your exchange policy?',
+    'Is COD available?',
+    'return policy enna?',
+    'shipping charge kitna hai',
+  ]) {
+    const { flow } = await sampleShop({
+      info: 'The shop is in Madurai.',
+      shopModel: () => ({ answered: 'none', reply: '', needsOwner: true }),
+    });
+    await flow.send(question);
+    assert.deepEqual(flow.handoffs, [], question);
+    assert.equal(flow.conversation.botPaused, false);
+    assert.deepEqual(flow.attention, [question], 'the owner still sees it');
+    await flow.send('KUR-101 price?');
+    assert.match(lastReply(flow).text, /₹1,299/, 'the assistant still answers');
+  }
+
+  const { flow } = await sampleShop({
+    info: 'Exchange within 3 days.',
+    shopModel: () => ({ answered: 'all', reply: 'Exchange within 3 days.', needsOwner: true }),
+  });
+  await flow.send('What is your exchange policy?');
+  assert.equal(lastReply(flow).text, 'Exchange within 3 days.');
+  assert.deepEqual(flow.handoffs, []);
+  assert.deepEqual(flow.attention, []);
+});
+
+void test('the model still hands over what went wrong in words no rule knows', async () => {
+  for (const message of ['the delivery man was rude to me', 'why was my delivery man so rude?']) {
+    const { flow } = await sampleShop({
+      info: 'The shop is in Madurai.',
+      shopModel: () => ({ answered: 'none', reply: '', needsOwner: true }),
+    });
+    await flow.send(message);
+    assert.deepEqual(flow.handoffs, ['retail_customer_asked'], message);
+    assert.equal(flow.conversation.botPaused, true);
+  }
+});
+
 void test('an invented number, a failed model and a bad answer are never sent', async () => {
   for (const shopModel of [
-    () => ({ answered: true, reply: 'Yes, COD up to ₹5,000.' }),
+    () => ({ answered: 'all', reply: 'Yes, COD up to ₹5,000.' }),
     () => {
       throw new Error('provider down');
     },
@@ -103,7 +190,7 @@ void test('an invented number, a failed model and a bad answer are never sent', 
 
 void test('product details come from what the owner typed, without price or stock', async () => {
   const { flow } = await sampleShop({
-    shopModel: () => ({ answered: true, reply: 'Yes, an unstitched blouse piece is included.' }),
+    shopModel: () => ({ answered: 'all', reply: 'Yes, an unstitched blouse piece is included.' }),
   });
   await flow.send('SAR-101');
   await flow.send('blouse piece included?');
@@ -349,6 +436,86 @@ void test('many matches: five are shown with the count, sold out and hidden ones
   assert.match(text, /^Here are 5 of 6\./);
   assert.equal(payload.options?.length, 5);
   assert.doesNotMatch(text, /Secret|Rayon|Anarkali/);
+  assert.deepEqual(flow.handoffs, []);
+});
+
+/** KUR-103 to KUR-106 next to the sample shop's one kurti in stock. */
+async function kurtiShop() {
+  const sample = await sampleShop();
+  const kurti = (name: string, price: number, colour: string, fabric: string, ...from: string[]) =>
+    sample.service.create(
+      sample.shop,
+      productInput({
+        name,
+        price,
+        attributes: { fabric },
+        variants: from.map((size) => ({ colour, size })),
+      }),
+    );
+  await kurti('Ikat Kurti', 69_900, 'Blue', 'Cotton', 'M', 'L');
+  await kurti('Office Kurti', 89_900, 'Black', 'Rayon', 'M', 'XL');
+  await kurti('Festive Kurti', 249_900, 'Blue', 'Silk', 'XL');
+  await kurti('Printed Kurti', 94_900, 'Red', 'Cotton', 'S', 'M');
+  const says = async (text: string) => {
+    await sample.flow.send(text);
+    return lastReply(sample.flow).text;
+  };
+  return { ...sample, says };
+}
+
+const codesIn = (text: string) =>
+  [...new Set(text.match(/[A-Z]{3}-\d{3}/g) ?? [])].sort().join(' ');
+
+void test('a budget, colour or size after a list narrows that list', async () => {
+  const { flow, says } = await kurtiShop();
+  assert.equal(codesIn(await says('Show me kurtis')), 'KUR-101 KUR-103 KUR-104 KUR-105 KUR-106');
+  assert.equal(codesIn(await says('under 1000')), 'KUR-103 KUR-104 KUR-106');
+  // Added to the budget, not instead of it.
+  assert.equal(codesIn(await says('size M')), 'KUR-103 KUR-104 KUR-106');
+  assert.equal(codesIn(await says('cotton')), 'KUR-103 KUR-106');
+  // One left: its card, and then it is the product being discussed.
+  assert.match(await says('blue'), /^Yes, Blue \/ M is available[^]*Ikat Kurti \(KUR-103\)/);
+  assert.match(await says('price?'), /^Ikat Kurti \(KUR-103\) is ₹699/);
+  assert.deepEqual(flow.handoffs, []);
+  assert.deepEqual(flow.attention, []);
+  assert.deepEqual(flow.calls, [], 'no model and no search');
+});
+
+void test('the newest colour, size and budget replace the earlier ones', async () => {
+  const { says } = await kurtiShop();
+  await says('blue kurtis');
+  assert.equal(codesIn(await says('under 2000')), 'KUR-101 KUR-103');
+  assert.equal(codesIn(await says('under 3000')), 'KUR-101 KUR-103 KUR-105');
+  assert.match(await says('black iruka?'), /KUR-104/);
+
+  const other = await kurtiShop();
+  await other.says('kurtis XL');
+  assert.equal(codesIn(await other.says('M')), 'KUR-101 KUR-103 KUR-104 KUR-106');
+  // Just an amount, as an answer to "tell me a budget".
+  assert.equal(codesIn(await other.says('₹1,000')), 'KUR-103 KUR-104 KUR-106');
+  // Another kind of product is a new search.
+  assert.equal(codesIn(await other.says('show me sarees')), 'SAR-101');
+});
+
+void test('what is not a wish about the list is not taken for one', async () => {
+  const { flow, says } = await kurtiShop();
+  assert.match(await says('under 1000'), /check/, 'no list yet');
+  await says('Show me kurtis');
+  assert.match(await says('price?'), ASKS);
+  // Still the same list after that.
+  assert.equal(codesIn(await says('under 1000')), 'KUR-103 KUR-104 KUR-106');
+  await says('KUR-104');
+  assert.match(await says('blue?'), /^Sorry, this one doesn't come in Blue/);
+  assert.deepEqual(flow.handoffs, []);
+});
+
+void test('a colour the shop never wrote down is not denied', async () => {
+  const { flow, service, shop, says } = await kurtiShop();
+  await service.create(shop, productInput({ name: 'Plain Kurti', variants: sizes('M') }));
+  await says('Show me kurtis');
+  const text = await says('green');
+  assert.match(text, /not sure about Green/);
+  assert.match(text, /KUR-/);
   assert.deepEqual(flow.handoffs, []);
 });
 

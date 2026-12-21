@@ -304,17 +304,24 @@ export class KnowledgeRepository {
    *
    * Versions can finish out of order (a big document edited twice in quick
    * succession). A version never replaces a newer one that is live or still
-   * processing: it is marked superseded instead. A version staff removed or
-   * that already failed while this ran is left alone ('gone').
+   * processing: it is deleted instead ('superseded'). A version staff removed
+   * or that already failed while this ran is left alone ('gone').
+   *
+   * Once a version is live, every older version of the key is deleted, with
+   * its chunks (cascade) and its finished or queued jobs: only the live
+   * version, and any newer one still on its way, stays in the database.
+   * `staleFiles` lists the deleted versions' uploaded files that no remaining
+   * version uses (an edited document keeps its original file), for the caller
+   * to remove from storage once the transaction has committed.
    */
   async promoteSource(input: {
     hotelId: string;
     externalKey: string;
     sourceId: string;
-  }): Promise<'active' | 'superseded' | 'gone'> {
+  }): Promise<{ outcome: 'active' | 'superseded' | 'gone'; staleFiles: string[] }> {
     return this.client.$transaction(async (tx) => {
       const self = await tx.knowledgeSource.findUnique({ where: { id: input.sourceId } });
-      if (!self || self.status !== 'processing') return 'gone';
+      if (!self || self.status !== 'processing') return { outcome: 'gone', staleFiles: [] };
 
       const newer = await tx.knowledgeSource.findFirst({
         where: {
@@ -325,45 +332,45 @@ export class KnowledgeRepository {
         },
         select: { id: true },
       });
-      if (newer) {
+      const outdated = newer
+        ? [self]
+        : await tx.knowledgeSource.findMany({
+            where: {
+              hotelId: input.hotelId,
+              externalKey: input.externalKey,
+              version: { lt: self.version },
+            },
+          });
+
+      if (!newer) {
         await tx.knowledgeSource.update({
-          where: { id: self.id },
-          data: { status: 'superseded', active: false },
-        });
-        await tx.knowledgeChunk.updateMany({
-          where: { sourceId: self.id },
-          data: { active: false },
-        });
-        return 'superseded';
-      }
-
-      const previous = await tx.knowledgeSource.findMany({
-        where: {
-          hotelId: input.hotelId,
-          externalKey: input.externalKey,
-          id: { not: input.sourceId },
-          OR: [{ active: true }, { status: 'active' }],
-        },
-        select: { id: true },
-      });
-
-      await tx.knowledgeSource.update({
-        where: { id: input.sourceId },
-        data: { active: true, status: 'active', failureReason: null },
-      });
-
-      if (previous.length) {
-        const ids = previous.map((source) => source.id);
-        await tx.knowledgeSource.updateMany({
-          where: { id: { in: ids } },
-          data: { active: false, status: 'superseded' },
-        });
-        await tx.knowledgeChunk.updateMany({
-          where: { sourceId: { in: ids } },
-          data: { active: false },
+          where: { id: input.sourceId },
+          data: { active: true, status: 'active', failureReason: null },
         });
       }
-      return 'active';
+
+      if (!outdated.length) return { outcome: 'active', staleFiles: [] };
+      const ids = outdated.map((source) => source.id);
+      // A running job keeps its row so the worker can close it; its version
+      // is gone, so processing it ends as 'gone'.
+      await tx.knowledgeIngestionJob.deleteMany({
+        where: { sourceId: { in: ids }, status: { not: 'running' } },
+      });
+      await tx.knowledgeSource.deleteMany({ where: { id: { in: ids } } });
+
+      const kept = await tx.knowledgeSource.findMany({
+        where: { hotelId: input.hotelId, externalKey: input.externalKey },
+        select: { metadata: true },
+      });
+      const inUse = new Set(kept.map((source) => storageKeyOf(source.metadata)));
+      const staleFiles = [
+        ...new Set(
+          outdated
+            .map((source) => storageKeyOf(source.metadata))
+            .filter((key): key is string => key !== null && !inUse.has(key)),
+        ),
+      ];
+      return { outcome: newer ? 'superseded' : 'active', staleFiles };
     });
   }
 
@@ -673,4 +680,13 @@ export class KnowledgeRepository {
     await this.client.knowledgeOverride.deleteMany({ where: { hotelId } });
     await this.client.knowledgeSource.deleteMany({ where: { hotelId } });
   }
+}
+
+/** Where a version's uploaded file is stored, or null for written text. */
+function storageKeyOf(metadata: unknown): string | null {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  const file = (metadata as Record<string, unknown>).file;
+  if (!file || typeof file !== 'object' || Array.isArray(file)) return null;
+  const key = (file as Record<string, unknown>).storageKey;
+  return typeof key === 'string' && key ? key : null;
 }

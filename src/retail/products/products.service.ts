@@ -247,6 +247,33 @@ export class ProductsService {
     return { code: product.code, product: await this.get(shop, id) };
   }
 
+  /** Every product's code, to match photos by their file name. */
+  async codes(shop: Pick<Hotel, 'id'>) {
+    return (await this.products.list(shop.id)).map((product) => ({
+      id: product.id,
+      code: product.code,
+      name: product.name,
+      photos: product.photoFileIds.length,
+    }));
+  }
+
+  /** After the photos it has, so two people adding photos keep both. */
+  async addPhotos(shop: Pick<Hotel, 'id'>, id: string, photoFileIds: string[]) {
+    const product = await this.require(shop.id, id);
+    const added = photoFileIds.filter((fileId) => !product.photoFileIds.includes(fileId));
+    await this.checkPhotos(shop.id, photoFileIds);
+    if (
+      added.length &&
+      !(await this.products.addPhotos(shop.id, id, added, PRODUCT_LIMITS.photos))
+    ) {
+      throw new ConflictException(
+        `${product.code} can have at most ${PRODUCT_LIMITS.photos} photos.`,
+      );
+    }
+    await this.files.markLinked(photoFileIds);
+    return { code: product.code, added: added.length };
+  }
+
   async delete(shop: Pick<Hotel, 'id'>, id: string) {
     const product = await this.require(shop.id, id);
     await this.products.delete(shop.id, id);
@@ -254,6 +281,10 @@ export class ProductsService {
   }
 
   // ── The shop's product types ────────────────────────────────────────
+
+  async types(shopId: string): Promise<ShopType[]> {
+    return typesOf(await this.products.types(shopId));
+  }
 
   async switchType(shop: Pick<Hotel, 'id'>, id: string, enabled: boolean) {
     const types = await this.types(shop.id);
@@ -360,10 +391,6 @@ export class ProductsService {
   }
 
   // ── Internals ───────────────────────────────────────────────────────
-
-  private async types(shopId: string): Promise<ShopType[]> {
-    return typesOf(await this.products.types(shopId));
-  }
 
   private async all(shopId: string): Promise<ShopProduct[]> {
     const [products, variants] = await Promise.all([
@@ -533,7 +560,7 @@ export function stockOf(
   return { inStock: true, count: count === 0 ? null : count };
 }
 
-function cleanVariants(variants: VariantInput[]): VariantInput[] {
+export function cleanVariants(variants: VariantInput[]): VariantInput[] {
   const cleaned = variants.map((variant) => ({
     ...variant,
     colour: variant.colour.trim().replace(/\s+/g, ' '),
@@ -560,14 +587,14 @@ function cleanPhotoColours(photoIds: string[], marks: PhotoColour[]): PhotoColou
   });
 }
 
-function checkPrices(price: number, offerPrice: number | null): void {
+export function checkPrices(price: number, offerPrice: number | null): void {
   if (offerPrice !== null && offerPrice >= price) {
     throw new BadRequestException('The offer price must be lower than the price.');
   }
 }
 
 /** The next free number after this prefix. */
-function nextCode(prefix: string, codeKeys: string[]): string {
+export function nextCode(prefix: string, codeKeys: string[]): string {
   const last = codeKeys
     .filter((key) => key.startsWith(prefix) && /^\d{1,6}$/.test(key.slice(prefix.length)))
     .reduce((top, key) => Math.max(top, Number(key.slice(prefix.length))), FIRST_NUMBER - 1);
@@ -575,7 +602,7 @@ function nextCode(prefix: string, codeKeys: string[]): string {
 }
 
 /** A type for a new product: it must be one the shop has switched on. */
-function offeredType(types: ShopType[], id: string): ShopType {
+export function offeredType(types: ShopType[], id: string): ShopType {
   const type = types.find((candidate) => candidate.id === id);
   if (!type) throw new BadRequestException('Pick a product type from the list.');
   if (!type.enabled) {
@@ -608,7 +635,7 @@ function prefixTaken(prefix: string): ConflictException {
 }
 
 /** Keeps only the fields this type has, and only answers on its lists. */
-function cleanAttributes(type: ShopType, attributes: Record<string, string>) {
+export function cleanAttributes(type: ShopType, attributes: Record<string, string>) {
   const cleaned: Record<string, string> = {};
   for (const field of type.fields) {
     const value = attributes[field.key]?.trim();

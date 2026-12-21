@@ -2,7 +2,7 @@ import { phrase } from './product-match';
 import { codeKeyOf, isAvailable } from './products/product-types';
 import { readAttributes, type CatalogueProduct } from './products/products.service';
 import { inColour } from './replies';
-import { isKnownWord, isProductNoun, understand } from './understand';
+import { isKnownWord, isProductNoun, understand, type Understood } from './understand';
 
 /**
  * "Show me red kurtis", "cotton shirt under 1000": finding the products a
@@ -14,8 +14,14 @@ export interface Found {
   items: CatalogueProduct[];
   /** False when nothing is like that and these are only close. */
   exact: boolean;
+  /** Just what was asked for, but none left in that colour or size. Also first in `items`. */
+  soldOut: CatalogueProduct | null;
+  /** Some of these have no colours written down, so the one asked for may exist. */
+  unsure: boolean;
   colour: string | null;
   size: string | null;
+  /** What this was found with: pass it on with the next message. */
+  search: string;
 }
 
 /** Other names for the same thing, after `root`. */
@@ -74,6 +80,25 @@ const normal = (text: string) =>
     .replace(/ t shirt/g, ' tshirt')
     .replace(/ co ord/g, ' coord');
 
+/** Messages that are kept of one search, the first one included. */
+const MAX_WISHES = 6;
+
+/** The words around an amount: "under 1000", "1000 ke andar". */
+const AROUND_AMOUNT = new Set(
+  'under below within less than upto around budget range max maximum rs inr kam andar kulla ulla tak'.split(
+    ' ',
+  ),
+);
+
+/** "1000" or "₹1,000" and nothing else, as an answer to "tell me a budget". */
+function bareAmount(text: string): number | null {
+  const match = /^ (?:rs |inr )?(\d{3,6})(?: rs| rupees)? $/.exec(phrase(text.replace(/,/g, '')));
+  return match ? Number(match[1]) : null;
+}
+
+const firstOf = <T>(values: Array<T | null>): T | null =>
+  values.find((value) => value !== null) ?? null;
+
 const wordsOf = (text: string) => normal(text).trim().split(' ').filter(Boolean);
 
 function root(word: string): string {
@@ -126,30 +151,36 @@ const price = (product: CatalogueProduct) => product.offerPrice ?? product.price
 const hasColours = (product: CatalogueProduct) =>
   product.variants.some((variant) => variant.colour);
 
-/** One colour and size that can be bought, not a colour here and a size there. */
-function hasVariant(product: CatalogueProduct, colour: string | null, size: string | null) {
+/** Made in this colour and size, sold out or not. */
+function variantsIn(product: CatalogueProduct, colour: string | null, size: string | null) {
   // Without colours of its own, only the name can tell.
   if (colour && !hasColours(product)) {
-    if (!phrase(product.name).includes(phrase(colour))) return false;
+    if (!phrase(product.name).includes(phrase(colour))) return [];
     colour = null;
   }
-  return inColour(product.variants, colour).some(
-    (variant) =>
-      isAvailable(variant) && (!size || variant.size.toLowerCase() === size.toLowerCase()),
+  return inColour(product.variants, colour).filter(
+    (variant) => !size || variant.size.toLowerCase() === size.toLowerCase(),
   );
 }
+
+/** One colour and size that can be bought, not a colour here and a size there. */
+const hasVariant = (product: CatalogueProduct, colour: string | null, size: string | null) =>
+  variantsIn(product, colour, size).some(isAvailable);
 
 /**
  * Null when the message describes no product this shop has in stock, or when
  * it is about `current`, the product being discussed.
+ *
+ * `search` is what the last list was found with. A message that names no
+ * product but a colour, size, budget or detail ("under 1000") narrows it.
  */
 export function browse(
   text: string,
   catalogue: CatalogueProduct[],
   current: CatalogueProduct | null,
+  search: string | null = null,
 ): Found | null {
   const said = normal(text);
-  const tokens = wordsOf(text);
   const entries = catalogue.map(entryOf);
 
   // "Sneakers" is in no word list, but the shop has "White Casual Sneakers".
@@ -161,11 +192,15 @@ export function browse(
       .filter(({ typeInfo }) => typeInfo.custom)
       .flatMap(({ typeInfo }) => [...roots(typeInfo.label)]),
   );
-  const nounWords = tokens.filter(
-    (word) =>
-      isProductNoun(word) ||
-      (!isKnownWord(word) && word.length > 2 && (ends.has(root(word)) || own.has(root(word)))),
-  );
+  const isNoun = (word: string) =>
+    isProductNoun(word) ||
+    (!isKnownWord(word) && word.length > 2 && (ends.has(root(word)) || own.has(root(word))));
+
+  // Newest first: "blue" and then "red" means red.
+  const narrows = !current && search !== null && !wordsOf(text).some(isNoun);
+  const texts = narrows ? [text, ...search.split('\n').reverse()] : [text];
+  const tokens = texts.flatMap(wordsOf);
+  const nounWords = tokens.filter(isNoun);
   const nouns = [...new Set(nounWords.map(root))];
   if (!nouns.length) return null;
 
@@ -187,18 +222,37 @@ export function browse(
   if (!candidates.length) return null;
 
   const variants = candidates.flatMap(({ product }) => product.variants);
-  const asked = understand(
-    text,
-    [...new Set(variants.map((variant) => variant.size))],
-    [],
-    [...new Set(variants.map((variant) => variant.colour))],
+  const knownSizes = [...new Set(variants.map((variant) => variant.size))];
+  const knownColours = [...new Set(variants.map((variant) => variant.colour))];
+  const asked = texts.map((line) => understand(line, knownSizes, [], knownColours));
+  const colour = firstOf(asked.map((line) => line.colour));
+  const size = firstOf(asked.map((line) => line.size));
+  const budget = firstOf(
+    asked.map((line, index) => line.budget ?? (narrows ? bareAmount(texts[index]) : null)),
   );
-  const { colour, size, budget } = asked;
 
   const vocabulary = new Set(entries.flatMap(({ all }) => [...all]));
   const described = (word: string) =>
     word.length > 2 && !EMPTY.has(word) && vocabulary.has(root(word));
-  const extra = asked.unknown.filter((word) => !nouns.includes(root(word)) && !WEARERS[word]);
+  const extraOf = ({ unknown }: Understood) =>
+    unknown.filter((word) => !nouns.includes(root(word)) && !WEARERS[word]);
+  const extra = [...new Set(asked.flatMap(extraOf))];
+
+  if (narrows) {
+    const [latest] = asked;
+    const details = extraOf(latest).filter(
+      (word) => latest.budget === null || !AROUND_AMOUNT.has(word),
+    );
+    const wish =
+      latest.colour !== null ||
+      latest.size !== null ||
+      latest.budget !== null ||
+      bareAmount(text) !== null ||
+      details.length > 0 ||
+      wordsOf(text).some((word) => WEARERS[word]);
+    // "Does the blue one have pockets?" is a question, not a wish.
+    if (!wish || !details.every(described)) return null;
+  }
 
   if (current) {
     if (THIS_ONE.test(said)) return null;
@@ -243,16 +297,41 @@ export function browse(
     }))
     .sort((a, b) => b.met - a.met || b.main - a.main);
   const exact = ranked.filter(({ met }) => met === wishes.length);
+  // Everything fits except that this colour or size is gone.
+  const soldOut =
+    !exact.length && (colour || size)
+      ? (ranked.find(
+          ({ entry: { product }, met }) =>
+            met === wishes.length - 1 &&
+            !hasVariant(product, colour, size) &&
+            variantsIn(product, colour, size).length > 0,
+        )?.entry.product ?? null)
+      : null;
   // The shop never wrote some colours down, so "we have none" may be untrue.
-  if (!exact.length && colour && candidates.some(({ product }) => !hasColours(product))) {
-    return null;
-  }
+  const unsure =
+    !exact.length &&
+    !soldOut &&
+    colour !== null &&
+    candidates.some(({ product }) => !hasColours(product));
+  if (unsure && !narrows) return null;
+  const items = (exact.length ? exact : ranked).map(({ entry }) => entry.product);
   return {
-    items: (exact.length ? exact : ranked).map(({ entry }) => entry.product),
+    items: soldOut ? [soldOut, ...items.filter((product) => product !== soldOut)] : items,
     exact: exact.length > 0,
+    soldOut,
+    unsure,
     colour,
     size,
+    search: remembered(narrows ? search : null, text),
   };
+}
+
+/** The first message names the product, so it is always kept. */
+function remembered(search: string | null, text: string): string {
+  const line = text.replace(/\s+/g, ' ').trim().slice(0, 200);
+  if (search === null) return line;
+  const [first, ...wishes] = search.split('\n');
+  return [first, ...[...wishes, line].slice(1 - MAX_WISHES)].join('\n');
 }
 
 /** "KUR-999" in a shop whose codes start with KUR but has no such product. */

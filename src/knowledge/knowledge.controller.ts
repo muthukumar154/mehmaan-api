@@ -9,6 +9,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
   Req,
   Res,
@@ -27,11 +28,13 @@ import {
 import { checkKbDocument } from './document-parser';
 import { IngestionService } from './ingestion.service';
 import {
+  documentTextSchema,
   documentUploadSchema,
   ingestSourceSchema,
   noticeSchema,
   noticeUpdateSchema,
   searchQuerySchema,
+  type DocumentTextBody,
   type DocumentUpload,
   type IngestSourceBody,
   type NoticeBody,
@@ -216,6 +219,36 @@ export class KnowledgeController {
       });
     }
     return { ...result, externalKey };
+  }
+
+  /**
+   * Saves edited text for an uploaded document as a new version. The file is
+   * kept for download; the assistant answers from the edited text.
+   */
+  @Put('sources/:externalKey/text')
+  @RequirePermission('kb:manage')
+  @HotelScoped()
+  async editDocumentText(
+    @CurrentHotel() hotel: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('externalKey') externalKey: string,
+    @Body(new ZodPipe(documentTextSchema, 'body')) body: DocumentTextBody,
+  ) {
+    if (isCatalogueKey(externalKey)) throw catalogueOwned();
+    const result = await this.ingestion.editDocumentText({
+      hotelId: hotel.id,
+      externalKey,
+      type: body.type,
+      title: body.title,
+      body: body.body,
+      editedBy: actor.userId,
+    });
+    if (result.status === 'queued') {
+      await this.record(hotel, actor, 'kb.document.edit', externalKey, {
+        version: result.version,
+      });
+    }
+    return result;
   }
 
   /** Streams the original uploaded file. */
@@ -503,6 +536,8 @@ function sourceSummary(source: KnowledgeSource) {
             size: typeof file.size === 'number' ? file.size : null,
           }
         : null,
+    /** An uploaded document whose text staff have corrected. */
+    textEdited: metadata.textEdited === true,
     updatedAt: source.updatedAt,
   };
 }

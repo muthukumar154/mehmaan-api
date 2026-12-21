@@ -177,7 +177,7 @@ export function createFlow(
         complete: (request: { system: string }) => {
           calls.push('shop-model');
           prompts.push(request.system);
-          const value = shopFakes.shopModel?.() ?? { answered: false, reply: '' };
+          const value = shopFakes.shopModel?.() ?? { answered: 'none', reply: '' };
           return Promise.resolve({
             text: JSON.stringify(value),
             provider: 'fake',

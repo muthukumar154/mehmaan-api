@@ -5,6 +5,7 @@ import {
   Delete,
   Get,
   Header,
+  HttpCode,
   Inject,
   Param,
   Patch,
@@ -25,6 +26,10 @@ import { checkUpload, safeFileName } from '../../content/files';
 import { FILE_STORAGE, type FileStorage } from '../../content/storage/file-storage';
 import { ContentRepository } from '../../prisma/mongo/repositories/content.repository';
 import { AuditLogRepository } from '../../prisma/mongo/repositories/ops.repository';
+import { IMPORT_COLUMNS, IMPORT_LIMITS } from './import';
+import { ProductImportService } from './import.service';
+import { MAX_PHOTOS } from './photo-details';
+import { PhotoDetailsService } from './photo-details.service';
 import { cleanChart, PRODUCT_LIMITS, ProductsService } from './products.service';
 
 // Money is integer paise. ₹10,00,000 is the ceiling.
@@ -63,6 +68,14 @@ const typeId = z.string().regex(/^[a-z0-9_]{2,40}$/);
 
 const fileId = z.string().regex(/^[a-f0-9]{32}$/);
 
+const variantList = z
+  .array(
+    z
+      .object({ colour: z.string().max(40), size: z.string().trim().min(1).max(20), ...stock })
+      .strict(),
+  )
+  .max(PRODUCT_LIMITS.variants);
+
 const fields = {
   code: z.string().trim().max(24).nullish(),
   type: typeId,
@@ -82,14 +95,7 @@ const fields = {
   attributes: z.record(z.string().max(40), z.string().max(80)),
   sizeChart,
   active: z.boolean(),
-  variants: z
-    .array(
-      z
-        .object({ colour: z.string().max(40), size: z.string().trim().min(1).max(20), ...stock })
-        .strict(),
-    )
-    .min(1, 'Add at least one size.')
-    .max(PRODUCT_LIMITS.variants),
+  variants: variantList.min(1, 'Add at least one size.'),
 };
 const createSchema = z
   .object({
@@ -113,6 +119,61 @@ const patchSchema = z
     offerPrice: paise.nullable(),
   })
   .partial()
+  .strict();
+
+const photoDetailsSchema = z
+  .object({
+    photoFileIds: z.array(fileId).min(1).max(MAX_PHOTOS),
+    type: typeId.nullish().transform((value) => value ?? null),
+  })
+  .strict();
+
+const importCheckSchema = z
+  .object({
+    rows: z
+      .array(
+        z
+          .object({
+            row: z.number().int().min(1).max(1_048_576),
+            cells: z.partialRecord(z.enum(IMPORT_COLUMNS), z.string().max(2_000)),
+            details: z.record(z.string().max(40), z.string().max(2_000)).default({}),
+          })
+          .strict(),
+      )
+      .min(1, 'The file has no rows.')
+      .max(IMPORT_LIMITS.rows),
+    defaultType: typeId.nullable(),
+    typeNames: z.record(z.string().max(2_000), typeId).default({}),
+  })
+  .strict();
+
+const importSchema = z
+  .object({
+    existing: z.enum(['skip', 'update']),
+    active: z.boolean(),
+    items: z
+      .array(
+        z
+          .object({
+            isNew: z.boolean(),
+            code: z.string().trim().min(1).max(24),
+            type: typeId,
+            name: fields.name.nullable(),
+            description: z.string().trim().max(1_000).nullable(),
+            price: paise.nullable(),
+            offerPrice: paise.nullable(),
+            attributes: fields.attributes,
+            variants: variantList,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(IMPORT_LIMITS.batch),
+  })
+  .strict();
+
+const addPhotosSchema = z
+  .object({ photoFileIds: z.array(fileId).min(1).max(PRODUCT_LIMITS.photos) })
   .strict();
 
 const stockSchema = z
@@ -154,6 +215,8 @@ const ownTypeSchema = z
 export class ProductsController {
   constructor(
     private readonly products: ProductsService,
+    private readonly photoDetails: PhotoDetailsService,
+    private readonly imports: ProductImportService,
     private readonly files: ContentRepository,
     private readonly audit: AuditLogRepository,
     private readonly config: ConfigService,
@@ -273,6 +336,73 @@ export class ProductsController {
       throw error;
     }
     return { fileId: file.id, url: this.config.mediaUrl(file.id, name) };
+  }
+
+  /** Suggestions for the form, read from photos by AI. Saves nothing. */
+  @Post('photo-details')
+  @HttpCode(200)
+  @RequirePermission('product:manage')
+  readPhotos(
+    @CurrentHotel() shop: Hotel,
+    @Body(new ZodPipe(photoDetailsSchema, 'photos')) body: z.infer<typeof photoDetailsSchema>,
+  ) {
+    return this.photoDetails.read(shop, body.photoFileIds, body.type);
+  }
+
+  @Get('codes')
+  @Header('Cache-Control', 'no-store')
+  @RequirePermission('product:manage')
+  codes(@CurrentHotel() shop: Hotel) {
+    return this.products.codes(shop);
+  }
+
+  /** What importing these rows would do. Saves nothing. */
+  @Post('import/check')
+  @HttpCode(200)
+  @RequirePermission('product:manage')
+  checkImport(
+    @CurrentHotel() shop: Hotel,
+    @Body(new ZodPipe(importCheckSchema, 'file')) body: z.infer<typeof importCheckSchema>,
+  ) {
+    return this.imports.check(shop, body);
+  }
+
+  /** Saves one batch of checked products. Safe to send again. */
+  @Post('import')
+  @HttpCode(200)
+  @RequirePermission('product:manage')
+  async importProducts(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Body(new ZodPipe(importSchema, 'products')) body: z.infer<typeof importSchema>,
+  ) {
+    const results = await this.imports.save(shop, body);
+    const count = (status: string) => results.filter((result) => result.status === status).length;
+    await this.record(shop, actor, 'product.import', shop.id, {
+      created: count('created'),
+      updated: count('updated'),
+      skipped: count('skipped'),
+      failed: count('failed'),
+      firstCode: results[0].code,
+    });
+    return { results };
+  }
+
+  @Post(':id/photos')
+  @HttpCode(200)
+  @RequirePermission('product:manage')
+  async addPhotos(
+    @CurrentHotel() shop: Hotel,
+    @CurrentActor() actor: Actor,
+    @Param('id') id: string,
+    @Body(new ZodPipe(addPhotosSchema, 'photos')) body: z.infer<typeof addPhotosSchema>,
+  ) {
+    const result = await this.products.addPhotos(shop, id, body.photoFileIds);
+    await this.record(shop, actor, 'product.update', id, {
+      code: result.code,
+      photosAdded: result.added,
+    });
+    return result;
   }
 
   @Get(':id')

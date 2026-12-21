@@ -9,7 +9,7 @@
     "build": "nest build",
     "start": "node dist/main.js",
     "start:dev": "node scripts/dev/with-tunnel.mjs",
-    "start:dev:no-tunnel": "nest start --watch",
+    "start:dev:no-tunnel": "node scripts/dev/with-tunnel.mjs --no-tunnel",
     "start:debug": "nest start --debug --watch",
     "typecheck": "tsc --noEmit",
     "lint": "eslint \"{src,scripts}/**/*.ts\"",

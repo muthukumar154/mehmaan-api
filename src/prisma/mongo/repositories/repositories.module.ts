@@ -21,6 +21,7 @@ import { EmailOutboxRepository, OutboxJobRepository } from './outbox.repository'
 import { BookingLinkRepository } from './booking-link.repository';
 import { CalendarRepository, RoomSetupRepository } from './direct-booking.repository';
 import { ReservationRepository } from './reservation.repository';
+import { AiUsageRepository } from './ai-usage.repository';
 import { ProductRepository } from './product.repository';
 
 const REPOSITORIES = [
@@ -45,6 +46,7 @@ const REPOSITORIES = [
   CalendarRepository,
   ReservationRepository,
   ProductRepository,
+  AiUsageRepository,
 ];
 
 /**

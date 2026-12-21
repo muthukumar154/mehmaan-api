@@ -29,6 +29,8 @@ export interface Understood {
   budget: number | null;
   /** Shipping, COD, exchange, address…: the shop's own information. */
   policy: boolean;
+  /** Only asks about the shop: nothing went wrong, so nobody has to step in. */
+  shopQuestion: boolean;
   price: boolean;
   stock: boolean;
   sizes: boolean;
@@ -122,6 +124,31 @@ export const isProductNoun = (word: string) => PRODUCT_WORD_SET.has(word) && !AN
 
 export const isKnownWord = (word: string) => KNOWN.has(word);
 
+/** Words worth reading through a typing mistake. */
+const OFTEN_MISTYPED =
+  'price prices colour colours color colors photo photos available discount'.split(' ');
+/** Real words one letter away from those: a "prince cut" blouse has no price. */
+const NOT_A_TYPO = words('prince prime pride');
+
+/** One letter wrong, missing, added, or two swapped. */
+function oneSlip(a: string, b: string): boolean {
+  let start = 0;
+  while (start < a.length && a[start] === b[start]) start += 1;
+  const [restA, restB] = [a.slice(start), b.slice(start)];
+  return (
+    restA.slice(1) === restB.slice(1) ||
+    restA.slice(1) === restB ||
+    restA === restB.slice(1) ||
+    (restA.length > 1 && restA[1] + restA[0] + restA.slice(2) === restB)
+  );
+}
+
+/** "prise" is "price". The first letter is nearly always right. */
+function corrected(word: string, own: Set<string>): string {
+  if (word.length < 4 || KNOWN.has(word) || NOT_A_TYPO.has(word) || own.has(word)) return word;
+  return OFTEN_MISTYPED.find((right) => right[0] === word[0] && oneSlip(word, right)) ?? word;
+}
+
 const BULK_FROM = 5;
 
 const RULES = {
@@ -138,6 +165,46 @@ const RULES = {
     /\b(want|like|how|going|ready) (can i |do i |i )?to (order|buy|purchase|place)\b|\bhow (can|do) i (order|buy|purchase)\b|\b(i ll|ill|i will|will) (take|buy|order)\b|\b(place|confirm|book) (my |an |the |this |it )*(order|it|this|karo|kar do|pannunga|panniko\w*)\b|\border (now|this|it|karna|karni|karo|kar\w*|pannanum|pannalama|pannunga|pannren|place|confirm)\b|\b(vaanganum|vanganum|vaangikiren|vaangikaren|vangikiren|eduthukaren|eduthukiren|khareedna|kharidna|le lungi|le lunga|le lenge|lena hai|buy now|buy this|buy it)\b|\btake this one\b/,
 } satisfies Record<HandoffReason, RegExp>;
 
+/** Of the complaints, the ones that are never just a question. */
+const SURELY_WRONG =
+  /\brefund\b|\b(damaged?|torn|tore|stain\w*|defect\w*|broken|fraud|cheat\w*|fake|complain\w*|worst|pathetic|kharab|phata|kizhinj\w*|kilinj\w*|wrong)\b|\b(dont|do not|didnt) (want|like)\b/;
+const GIVE_BACK = /\b(exchange|return|replace|change|maathi|mathi|badal\w*)\b/;
+const CONDITION =
+  /\b(if|in case|suppose|agar|irundha|irundhal|iruntha|irunthal|illana|illena)\b|\b(hua|hui|nikla|nikli) toh?\b/;
+const MAY_I =
+  /\b(can|could|may) (i|we|you)\b|\b(do|will|would) you\b|\b(possible|allowed|pannalama|panlama|mudiyuma|mudiyumaa|tharuv\w*|tharuviya|sakte|sakta|sakti|hoga|hogi|milega)\b/;
+/** The customer already has it, or asks for it to be done. */
+const HAPPENED =
+  /\b(bought|purchased|received|recieved|got|came|arrived|ordered|delivered|yesterday|already|nethu|neththu|va{1,2}ng(un|in|it)\w*|vandhu\w*|vanthu\w*|liya|kharida|kharidi|khareeda|khareedi|mila|mili|mangaya|mangwaya|aaya|aayi)\b/;
+const DO_IT =
+  /\b(want|need|like) to (exchange|return|replace)\b|\b(exchange|return|replace) (pannanum|pannunga|karna|karni|karo|kar do|kar dijiye)\b/;
+const DOES_NOT_FIT =
+  /\b(too|very|romba|bahut) (tight|loose|small|big|short|long)\b|\b(tight|loose|small|big|chinna\w*|perus\w*|chhota|chota|chhoti|choti|bada|badi) (ah |a )?(iruku|irukku|hai)\b/;
+
+/**
+ * "Can I exchange it if it does not fit?" before buying is a question about
+ * the shop. "It is too tight, can I exchange it?" is a problem to settle.
+ */
+function asksAboutExchange(said: string): boolean {
+  if (/ (policy|policies|rule|rules) /.test(said)) return true;
+  if (!GIVE_BACK.test(said) || SURELY_WRONG.test(said) || HAPPENED.test(said)) return false;
+  if (CONDITION.test(said)) return true;
+  return MAY_I.test(said) && !DO_IT.test(said) && !DOES_NOT_FIT.test(said);
+}
+
+const QUESTION =
+  /\b(what|whats|which|when|where|how|do|does|is|are|can|could|will|policy|policies|rule|rules|kya|kab|kaise|kahan|kaha|kitna|kitne|kitni|enna|eppo|eppadi|enga|evlo|iruka|irukka|irukuma|mudiyuma|pannalama|milega|milegi|hoga|hogi)\b/;
+/** About an order or a purchase of their own. */
+const THEIRS = /\b(my|mine|mera|mere|meri|ennoda|enoda|order|ordered)\b/;
+
+/** A plain question about the shop, which the assistant can stay on for. */
+function onlyAsksAboutShop(said: string): boolean {
+  return (
+    QUESTION.test(said) &&
+    ![THEIRS, SURELY_WRONG, HAPPENED, DO_IT, DOES_NOT_FIT].some((rule) => rule.test(said))
+  );
+}
+
 const BARGAIN =
   /\b(discount|discounts|bargain|negotiable|negotiate|costly|expensive|mehnga|mehenga|mahanga|kammi|korach\w*|koracha|kuraichi\w*|kurainga|kuraiyum\w*|concession|offer|offers)\b|\b(best|final|last|lowest|fixed) (price|rate)\b|\b(reduce|lower|less) (the |your |it|price|rate|pann\w*|kar\w*)\b|\b(price|rate) (less|kam|reduce|jyada|zyada|jaasti|adhigam)\b|\b(thoda|kuch) (kam|less)\b|\bkam (karo|kar|kijiye|karna|karke|karenge|kardo|hoga)\b|\bjaasti\b|\btoo (much|high|costly)\b/;
 /** "1500 se kam", "less than 1500", "1500 kulla": a budget, not bargaining. */
@@ -145,7 +212,7 @@ const BUDGET =
   /\b(?:under|below|within|less than|upto|up to|around) (?:rs |inr )?(\d{3,})|(\d{3,}) (?:rs |rupees )?(?:se kam|ke andar|ke under|kulla|ulla|tak|range|budget)\b/;
 
 const POLICY =
-  /\b(cod|cash on delivery|shipping|ship|delivery|deliver|delivered|courier|exchange|return|returns|refund|policy|policies|address|location|located|map|timing|timings|open|close|closed|sunday|holiday|warranty|guarantee|gst|bill|invoice|upi|gpay|phonepe|paytm|card|emi|payment|pay|advance|trust|genuine|review|reviews|branch|branches|contact|phone|number|whatsapp|wash|washing|iron|pincode|pin code|international|abroad|gift|packing|alteration|alter|stitching|badal\w*)\b|\b(size|colour|color) change\b|\bchange (pann\w*|kar\w*)\b|\b(shop|store|kadai|dukan) (kahan|kaha|enga|where|address|timing)\b|\bwhere is (your|the) (shop|store)\b|\b(kitne|kitna|evlo|how many|how long) (din|days|day|naal|time)\b/;
+  /\b(cod|cash on delivery|shipping|ship|delivery|deliver|delivered|courier|exchange|return|returns|refund|policy|policies|address|location|located|map|timing|timings|open|close|closed|sunday|holiday|warranty|guarantee|gst|bill|invoice|upi|gpay|phonepe|paytm|card|emi|payment|pay|advance|trust|genuine|review|reviews|branch|branches|contact|phone|number|whatsapp|wash|washing|iron|pincode|pin code|international|abroad|gift|packing|alteration|alter|stitching|badal\w*)\b|\b(size|colour|color) change\b|\bchange (pann\w*|kar\w*)\b|\bma{1,2}thi (thar|tar|kudu)\w*|\b(shop|store|kadai|dukan) (kahan|kaha|enga|where|address|timing)\b|\bwhere is (your|the) (shop|store)\b|\b(kitne|kitna|evlo|how many|how long) (din|days|day|naal|time)\b/;
 
 const GREETING =
   /^ ((hi+|hello+|hey+|hii+|vanakkam|namaste|namaskar|good|morning|afternoon|evening|sir|madam|mam|maam|ji|akka|anna|bhaiya|didi) )+$/;
@@ -175,10 +242,12 @@ export function understand(
   knownColours: string[] = [],
 ): Understood {
   // "1,500" is one number.
-  const said = phrase(text.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')).replace(
+  const typed = phrase(text.replace(/(\d),(?=\d{3}(?!\d))/g, '$1')).replace(
     / i (ll|ve|m) /g,
     ' i$1 ',
   );
+  const own = new Set(phrase([...knownSizes, ...ownTypes, ...knownColours].join(' ')).split(' '));
+  const said = typed.replace(/[^ ]+/g, (word) => corrected(word, own));
   const tokens = said.trim().split(' ').filter(Boolean);
   const budget = BUDGET.exec(said);
   const policy = POLICY.test(said);
@@ -201,8 +270,7 @@ export function understand(
   if (!handoff && pieces && Number(pieces[1]) >= BULK_FROM && !/ (left|only) /.test(said)) {
     handoff = 'bulk_order';
   }
-  // "What is the exchange policy?" is a question, not a problem.
-  if (handoff === 'complaint' && / (policy|policies|rule|rules) /.test(said)) handoff = undefined;
+  if (handoff === 'complaint' && asksAboutExchange(said)) handoff = undefined;
 
   return {
     handoff: handoff ?? null,
@@ -211,6 +279,7 @@ export function understand(
     bargaining: !budget && BARGAIN.test(said),
     budget: budget ? Number(budget[1] ?? budget[2]) : null,
     policy,
+    shopQuestion: policy && !handoff && onlyAsksAboutShop(said),
     price:
       !policy &&
       /\b(price|prices|cost|rate|rates|amount|how much|kitna|kitne|kitni|evlo|evalo|evvalavu|vilai|rs)\b/.test(
