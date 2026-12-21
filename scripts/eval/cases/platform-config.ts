@@ -324,7 +324,7 @@ export const platformConfigCase = {
 
       // ── Channels ───────────────────────────────────────────────────────
       await fresh();
-      const phoneId = `eval-phone-${stamp}`;
+      const phoneId = `${stamp}`;
       const channels = await controller.updateChannels(hotel, actor, {
         whatsappEnabled: true,
         whatsappPhoneNumberId: phoneId,
