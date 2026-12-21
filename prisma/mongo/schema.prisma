@@ -304,6 +304,8 @@ type ConversationContact {
 type ConversationHandoff {
   requestedAt DateTime?
   reason      String?
+  /// When staff handed the chat back to the assistant.
+  resumedAt DateTime?
 }
 
 type ConversationStay {
@@ -1003,6 +1005,23 @@ type CustomProductType {
 }
 
 /// Paid AI calls a shop made in one day, to keep them under a limit.
+/// An Instagram post the shop imported or linked to a product. Customers who
+/// share the post or comment on it are answered about that product.
+model InstagramPost {
+  /// "<shop id>:<media id>": a post belongs to one product.
+  id        String   @id @map("_id")
+  hotelId   String
+  mediaId   String
+  productId String
+  permalink String?
+  /// IMAGE, CAROUSEL_ALBUM or VIDEO.
+  mediaType String
+  createdAt DateTime @default(now())
+
+  @@index([hotelId, productId])
+  @@map("instagram_posts")
+}
+
 model AiUsage {
   /// "<shop id>:<yyyy-mm-dd>", the day in India. No extra index is needed.
   id    String @id @map("_id")

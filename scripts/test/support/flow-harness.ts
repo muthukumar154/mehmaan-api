@@ -49,6 +49,8 @@ export interface ShopFakes {
   info?: string | null;
   /** What the model returns for a question about the shop. */
   shopModel?: () => unknown;
+  /** Instagram post id → product id, for posts the shop linked. */
+  posts?: Record<string, string>;
 }
 
 export function createFlow(
@@ -185,6 +187,12 @@ export function createFlow(
             latencyMs: 0,
             fallbacks: 0,
           });
+        },
+      } as never,
+      {
+        find: (_shopId: string, mediaId: string) => {
+          const productId = shopFakes.posts?.[mediaId];
+          return Promise.resolve(productId ? { mediaId, productId } : null);
         },
       } as never,
     ),

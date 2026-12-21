@@ -173,7 +173,10 @@ const importSchema = z
   .strict();
 
 const addPhotosSchema = z
-  .object({ photoFileIds: z.array(fileId).min(1).max(PRODUCT_LIMITS.photos) })
+  .object({
+    photoFileIds: z.array(fileId).min(1).max(PRODUCT_LIMITS.photos),
+    photoColours: fields.photoColours.default([]),
+  })
   .strict();
 
 const stockSchema = z
@@ -397,7 +400,7 @@ export class ProductsController {
     @Param('id') id: string,
     @Body(new ZodPipe(addPhotosSchema, 'photos')) body: z.infer<typeof addPhotosSchema>,
   ) {
-    const result = await this.products.addPhotos(shop, id, body.photoFileIds);
+    const result = await this.products.addPhotos(shop, id, body.photoFileIds, body.photoColours);
     await this.record(shop, actor, 'product.update', id, {
       code: result.code,
       photosAdded: result.added,

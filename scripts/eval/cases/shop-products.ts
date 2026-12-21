@@ -14,6 +14,7 @@ import { ContentRepository } from '../../../src/prisma/mongo/repositories/conten
 import { ConversationRepository } from '../../../src/prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../../../src/prisma/mongo/repositories/message.repository';
 import { ProductRepository } from '../../../src/prisma/mongo/repositories/product.repository';
+import { InstagramPostRepository } from '../../../src/prisma/mongo/repositories/instagram-post.repository';
 import { ProductsService, type ProductInput } from '../../../src/retail/products/products.service';
 import { RetailTurnService } from '../../../src/retail/retail-turn.service';
 import { assert, assertEqual } from '../assert';
@@ -64,6 +65,7 @@ export const shopProductsCase = {
       products,
       new RetrievalService(knowledge, embeddings),
       new ModelService(config),
+      new InstagramPostRepository(),
     );
 
     const shop = {

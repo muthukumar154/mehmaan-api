@@ -33,6 +33,16 @@ export interface InstagramTransport {
   sendRich?(call: InstagramCall, message: InstagramRichMessage): Promise<string | null>;
   senderAction(call: InstagramCall, action: 'mark_seen' | 'typing_on'): Promise<void>;
   profile(call: InstagramCall): Promise<InstagramProfile | null>;
+  /**
+   * A DM to whoever wrote the comment (`call.to` is the comment id). Meta
+   * allows one, within 7 days. Returns the person's id for the chat.
+   */
+  privateReply?(
+    call: InstagramCall,
+    body: string,
+  ): Promise<{ messageId: string | null; recipientId: string | null }>;
+  /** A public reply under the comment (`call.to` is the comment id). */
+  replyToComment?(call: InstagramCall, body: string): Promise<string | null>;
 }
 
 export const INSTAGRAM_TRANSPORT = Symbol('INSTAGRAM_TRANSPORT');
@@ -137,7 +147,9 @@ export class InstagramApiError extends Error {
 }
 
 interface GraphResponse {
+  id?: string;
   message_id?: string;
+  recipient_id?: string;
   name?: string;
   username?: string;
   error?: { message?: string; code?: number; error_subcode?: number };
@@ -192,6 +204,24 @@ export class CloudInstagramTransport implements InstagramTransport {
       5_000,
     );
     return { name: payload.name ?? null, username: payload.username ?? null };
+  }
+
+  async privateReply(call: InstagramCall, body: string) {
+    const payload = await this.request('POST', `${call.accountId}/messages`, call.token, {
+      recipient: { comment_id: call.to },
+      message: { text: body },
+    });
+    return { messageId: payload.message_id ?? null, recipientId: payload.recipient_id ?? null };
+  }
+
+  async replyToComment(call: InstagramCall, body: string): Promise<string | null> {
+    const payload = await this.request(
+      'POST',
+      `${encodeURIComponent(call.to)}/replies`,
+      call.token,
+      { message: body },
+    );
+    return payload.id ?? null;
   }
 
   private async request(

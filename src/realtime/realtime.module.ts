@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { ConnectionCloser } from '../common/connection-closer';
 import { RealtimeController } from './realtime.controller';
 import { RealtimeService } from './realtime.service';
 
@@ -6,7 +7,7 @@ import { RealtimeService } from './realtime.service';
 @Global()
 @Module({
   controllers: [RealtimeController],
-  providers: [RealtimeService],
+  providers: [RealtimeService, ConnectionCloser],
   exports: [RealtimeService],
 })
 export class RealtimeModule {}

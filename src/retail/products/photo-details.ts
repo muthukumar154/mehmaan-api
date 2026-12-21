@@ -50,7 +50,7 @@ export function photoPrompt(types: ShopType[]): string {
     '6. "name": 2 to 5 words in English, as a shop would write it, with the colour only when every photo shows the same colour. Example: "Floral Anarkali Kurti".',
     '7. "description": one short sentence about the look.',
     '8. "colours": one entry for each photo, in order: the main colour in 1 to 3 words, such as "Maroon" or "White and Green". Use the same word for the same colour.',
-    '9. Set "isProduct" to false when the photos show no product that fits a shop for clothes, jewellery, bags or shoes.',
+    '9. Set "isProduct" to false only when the photos show no clothes, jewellery, bags, shoes or accessories at all. A product that fits no type is still a product: keep "isProduct" true, use null for "type", and give its "name".',
     '',
     'OUTPUT',
     'Exactly one JSON object: {"isProduct": true, "type": "...", "name": "...", "description": "...", "colours": ["..."], "details": {"key": "value"}}',
@@ -89,6 +89,16 @@ function visibleSentences(text: string | null | undefined): string | null {
     .filter((sentence) => !new RegExp(UNSEEN.source, 'i').test(sentence) && !/\d/.test(sentence));
   const clean = tidy(kept.join(' '));
   return clean.length >= 5 ? clean.slice(0, 400) : null;
+}
+
+/** Why there are no details, so the owner knows what to do about it. */
+export function noMatch(answer: PhotoAnswer, pickedType: string | null): string {
+  if (pickedType) {
+    return `This doesn't look like “${pickedType}”. Pick another type, or type the details.`;
+  }
+  if (!answer.isProduct) return 'No product was found in the photo. Please type the details.';
+  const name = visibleWords(answer.name, 80);
+  return `${name ? `This looks like “${name}”, which` : 'This product'} fits none of your product types. Turn on its type in “Product types”, or pick a type and type the details.`;
 }
 
 /** Null when the photos show no product of a type in `types`. */

@@ -2,13 +2,20 @@ import { Controller, ForbiddenException, Get, Logger, Post, Query, Req, Res } fr
 import type { Request, Response } from 'express';
 import { Public } from '../auth/decorators';
 import { inboundOrderingKey } from '../channels/jobs';
+import { industryOf } from '../hotels/industry';
 import { ConfigService } from '../config/config.service';
 import { MetaAppService } from '../hotels/meta-app.service';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { OutboxJobRepository } from '../prisma/mongo/repositories/outbox.repository';
 import { WebhookEventRepository } from '../prisma/mongo/repositories/ops.repository';
 import { verifyHandshakeToken } from '../whatsapp/signature';
-import { ECHO_DELAY_MS, INSTAGRAM_INBOUND_JOB, toInstagramJobPayload } from './jobs';
+import {
+  ECHO_DELAY_MS,
+  INSTAGRAM_COMMENT_JOB,
+  INSTAGRAM_INBOUND_JOB,
+  toInstagramJobPayload,
+  type InstagramCommentJobPayload,
+} from './jobs';
 import { parseInstagramWebhook } from './payload';
 
 /**
@@ -55,7 +62,7 @@ export class InstagramWebhookController {
     // Read before it is verified: the account it is for decides which app's
     // secret must have signed it. Nothing is stored or queued until that passes.
     const parsed = parseInstagramWebhook(request.body);
-    if (!parsed.messages.length) {
+    if (!parsed.messages.length && !parsed.comments.length) {
       res.status(200).json({ received: true, ignored: parsed.ignored });
       return;
     }
@@ -64,7 +71,10 @@ export class InstagramWebhookController {
       channel: 'instagram',
       rawBody: request.rawBody,
       signature: request.header('x-hub-signature-256') ?? undefined,
-      accountIds: parsed.messages.map((message) => message.accountId),
+      accountIds: [
+        ...parsed.messages.map((message) => message.accountId),
+        ...parsed.comments.map((comment) => comment.accountId),
+      ],
       findHotel: (id) => this.hotels.findByInstagramAccountId(id),
     });
 
@@ -117,6 +127,40 @@ export class InstagramWebhookController {
           ? `echo:instagram:${hotel.id}:${message.userId}`
           : inboundOrderingKey(hotel.id, message.userId, 'instagram'),
         runAt: echo ? new Date(Date.now() + ECHO_DELAY_MS) : undefined,
+      });
+      queued += 1;
+    }
+
+    // Comments: only shops answer them, by private DM (see CommentReplyService).
+    for (const comment of parsed.comments) {
+      const hotel = accounts.get(comment.accountId)?.hotel;
+      if (!hotel || !hotel.channel.instagramEnabled || industryOf(hotel) !== 'retail') continue;
+      const eventId = `comment:${comment.commentId}`;
+      const { queue } = await this.events.recordOnce({
+        provider: 'instagram',
+        eventId,
+        hotelId: hotel.id,
+        payload: { kind: 'comment', mediaId: comment.mediaId, userId: comment.fromId },
+      });
+      if (!queue) {
+        duplicates += 1;
+        continue;
+      }
+      const payload: InstagramCommentJobPayload = {
+        hotelId: hotel.id,
+        accountId: comment.accountId,
+        commentId: comment.commentId,
+        mediaId: comment.mediaId,
+        text: comment.text,
+        fromId: comment.fromId,
+        username: comment.username,
+        receivedAt: comment.receivedAt.toISOString(),
+      };
+      await this.jobs.enqueue({
+        type: INSTAGRAM_COMMENT_JOB,
+        payload,
+        idempotencyKey: `${INSTAGRAM_COMMENT_JOB}:${comment.commentId}`,
+        orderingKey: `comment:instagram:${hotel.id}:${comment.fromId}`,
       });
       queued += 1;
     }

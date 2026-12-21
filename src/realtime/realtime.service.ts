@@ -1,5 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, type BeforeApplicationShutdown } from '@nestjs/common';
 import { EventEmitter } from 'node:events';
+import { ReplaySubject } from 'rxjs';
 
 /**
  * What changed, never the data itself: clients refetch through the normal,
@@ -28,8 +29,15 @@ export interface RealtimeEvent {
  * Redis) in place of this emitter.
  */
 @Injectable()
-export class RealtimeService {
+export class RealtimeService implements BeforeApplicationShutdown {
   private readonly emitter = new EventEmitter().setMaxListeners(0);
+  private readonly stopping = new ReplaySubject<void>(1);
+  /** Ends every stream: the server cannot close while one is open. */
+  readonly stopped = this.stopping.asObservable();
+
+  beforeApplicationShutdown(): void {
+    this.stopping.next();
+  }
 
   publish(event: Omit<RealtimeEvent, 'at'>): void {
     const full: RealtimeEvent = { ...event, at: new Date().toISOString() };

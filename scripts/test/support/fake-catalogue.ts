@@ -46,6 +46,8 @@ export function fakeCatalogue() {
   const variants: ProductVariant[] = [];
   const charts: Array<{ hotelId: string; type: string; rows: SizeChartRow[] }> = [];
   const linked: string[] = [];
+  /** Photos uploaded during a test, besides PHOTO and PHOTO_2. */
+  const stored = new Set<string>([PHOTO, PHOTO_2]);
   const types = new Map<string, { enabled: string[]; custom: CustomType[] }>();
   let clock = Date.now();
 
@@ -192,7 +194,7 @@ export function fakeCatalogue() {
     listFiles: (_hotelId: string, ids: string[]) =>
       Promise.resolve(
         ids
-          .filter((id) => id === PHOTO || id === PHOTO_2)
+          .filter((id) => stored.has(id))
           .map((id) => ({ id, kind: 'image', originalName: 'photo.jpg' })),
       ),
     markLinked: (ids: string[]) => {
@@ -206,5 +208,5 @@ export function fakeCatalogue() {
     { mediaUrl: (id: string, name: string) => `https://shop.test/media/${id}/${name}` } as never,
   );
   const imports = new ProductImportService(service, repo as never);
-  return { service, imports, linked };
+  return { service, imports, linked, stored, repo };
 }

@@ -25,7 +25,7 @@ const TEXT = {
     willCheckRest: (shop: string) => `I'll check the rest with ${shop} and confirm it here.`,
     askProduct: () => 'Which product is this about? Please send its product code or its full name.',
     cannotSee: () =>
-      "I can't open photos, posts or voice messages yet. Please type the product code or its full name.",
+      "Sorry, I can't tell which product this is. Please type the product code or its full name.",
     price: (name: string, price: string) => `${name} is ${price}.`,
     was: (price: string) => `(regular price ${price})`,
     sizes: 'Sizes',
@@ -67,7 +67,7 @@ const TEXT = {
     willCheckRest: (shop: string) => `Baaki ${shop} se check karke yahin batate hain.`,
     askProduct: () => 'Kaunsa product ji? Uska product code ya poora naam bhej dijiye.',
     cannotSee: () =>
-      'Abhi yahan photo, post ya voice message nahi khulte. Product code ya poora naam type kar dijiye.',
+      'Isse product samajh nahi aa raha. Product code ya poora naam type kar dijiye.',
     price: (name: string, price: string) => `${name} ka price ${price} hai.`,
     was: (price: string) => `(regular price ${price})`,
     sizes: 'Sizes',
@@ -109,8 +109,7 @@ const TEXT = {
     willCheck: (shop: string) => `${shop} kitta check panni inga solren.`,
     willCheckRest: (shop: string) => `Meedhi ${shop} kitta check panni inga solren.`,
     askProduct: () => 'Endha product nu sollunga? Adhoda product code illa full name anupunga.',
-    cannotSee: () =>
-      'Ennala ippo photo, post, voice message paaka mudiyadhu. Product code illa full name type pannunga.',
+    cannotSee: () => 'Idhu endha product nu theriyala. Product code illa full name type pannunga.',
     price: (name: string, price: string) => `${name} price ${price}.`,
     was: (price: string) => `(regular price ${price})`,
     sizes: 'Sizes',

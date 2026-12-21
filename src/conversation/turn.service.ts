@@ -77,6 +77,8 @@ export interface TurnInput {
   bookingForm?: BookingFormData | null;
   /** Shops: the customer sent a photo, post or voice message, maybe with a caption. */
   attachment?: boolean;
+  /** Shops on Instagram: the shop's post or reel the customer shared. */
+  sharedPostId?: string | null;
 }
 
 export interface RetrievedContext {

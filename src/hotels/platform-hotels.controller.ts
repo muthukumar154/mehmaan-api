@@ -49,13 +49,32 @@ import { toPublicHotel } from './hotels.controller';
  * own password and is rate limited.
  */
 
+/** Blank clears it; left out means unchanged, so saving one field keeps the others. */
 const optionalText = (max: number) =>
   z
     .string()
     .trim()
     .max(max)
     .nullish()
-    .transform((value) => (value ? value : null));
+    .transform((value) => (value === undefined ? undefined : value || null));
+
+const META_ID = /^\d{5,25}$/;
+
+/**
+ * A Meta id (digits only). Blank/absent means "leave the saved id alone":
+ * clearing it would disconnect a channel, and an old client or a stray empty
+ * field in a settings save must not do that.
+ */
+const optionalMetaId = z
+  .string()
+  .trim()
+  .nullish()
+  .superRefine((value, ctx) => {
+    if (value && !META_ID.test(value)) {
+      ctx.addIssue({ code: 'custom', message: 'Ids from Meta are digits only.' });
+    }
+  })
+  .transform((value) => (value ? value : undefined));
 
 const specialistPatch = z
   .object({
@@ -92,13 +111,13 @@ const bookingSchema = z
   })
   .strict();
 
-const channelsSchema = z
+export const channelsSchema = z
   .object({
     whatsappEnabled: z.boolean().optional(),
-    whatsappPhoneNumberId: optionalText(64),
+    whatsappPhoneNumberId: optionalMetaId,
     whatsappDisplayName: optionalText(120),
     instagramEnabled: z.boolean().optional(),
-    instagramAccountId: optionalText(64),
+    instagramAccountId: optionalMetaId,
     instagramUsername: optionalText(120),
   })
   .strict();
@@ -225,11 +244,14 @@ export class PlatformHotelsController {
     }
 
     const next = { ...hotel.channel };
+    const fields: string[] = [];
     for (const [key, value] of Object.entries(input)) {
-      if (value !== undefined) (next as Record<string, unknown>)[key] = value;
+      if (value === undefined) continue;
+      (next as Record<string, unknown>)[key] = value;
+      fields.push(key);
     }
     const updated = await this.hotels.update(hotel.id, { channel: next });
-    await this.record(hotel, actor, 'channels.update', { fields: Object.keys(input) });
+    await this.record(hotel, actor, 'channels.update', { fields });
     return this.view(updated);
   }
 

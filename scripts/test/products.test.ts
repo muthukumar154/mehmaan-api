@@ -300,3 +300,33 @@ void test('names and letters of types cannot clash or mislead', async () => {
   await assert.rejects(service.deleteType(OTHER, id), /not found/);
   await assert.rejects(service.deleteType(SHOP, 'kurti'), /not found/);
 });
+
+void test('added photos keep a colour the product has; another colour is left for the form', async () => {
+  const { service } = fakeCatalogue();
+  const shop = { id: 's1' };
+  const product = await service.create(
+    shop,
+    productInput({
+      variants: [
+        { colour: 'Maroon', size: 'M' },
+        { colour: 'Mustard', size: 'M' },
+      ],
+    }),
+  );
+  await service.addPhotos(
+    shop,
+    product.id,
+    [PHOTO, PHOTO_2],
+    [
+      { fileId: PHOTO, colour: ' maroon ' },
+      { fileId: PHOTO_2, colour: 'Green' },
+    ],
+  );
+  const saved = await service.get(shop, product.id);
+  assert.deepEqual(
+    saved.photos.map((photo) => photo.colour),
+    ['Maroon', null],
+  );
+  const codes = await service.codes(shop);
+  assert.deepEqual(codes[0].colours, ['Maroon', 'Mustard']);
+});

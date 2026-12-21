@@ -134,10 +134,12 @@ export const kbIngestionQueueCase = {
       assertEqual(await ingestion.processSource(third.sourceId), 'active', 'v3 finishes first');
       assertEqual(
         await ingestion.processSource(second.sourceId),
-        'superseded',
+        'gone',
         'v2 finishing late does not replace v3',
       );
-      assertEqual((await repo.findSource(first.sourceId))?.status, 'superseded', 'v1 retired');
+      // Only the live version is kept.
+      assertEqual(await repo.findSource(first.sourceId), null, 'v1 deleted');
+      assertEqual(await repo.findSource(second.sourceId), null, 'v2 deleted');
       const live = await repo.latestSource(hotelId, 'pool');
       assertEqual(live?.id, third.sourceId, 'v3 is the live version');
       // The remaining jobs complete as no-ops.

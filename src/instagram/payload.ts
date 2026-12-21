@@ -7,6 +7,8 @@ import type { InboundKind } from '../channels/channel.types';
  *       sender: { id }, recipient: { id }, timestamp,
  *       message: { mid, text?, attachments?, is_echo?, is_deleted?,
  *                  is_unsupported?, reply_to?: { story? },
+ *                  attachments?: [{ type: 'ig_post', payload: { ig_post_media_id } }
+ *                               | { type: 'ig_reel', payload: { reel_video_id } }],
  *                  quick_reply?: { payload } }
  *   }] }] }
  *
@@ -30,17 +32,35 @@ export interface InstagramInbound {
   rawType: string;
   /** Payload of the quick-reply chip the guest tapped (our option id). */
   choiceId: string | null;
+  /** The post or reel the customer shared into the chat, when Meta names it. */
+  sharedPostId: string | null;
+}
+
+/**
+ * A comment under one of the account's posts (`changes[{ field: 'comments' }]`):
+ *   value: { id, text, from: { id, username }, media: { id, media_product_type },
+ *            parent_id? }
+ */
+export interface InstagramComment {
+  accountId: string;
+  commentId: string;
+  mediaId: string;
+  text: string;
+  fromId: string;
+  username: string | null;
+  receivedAt: Date;
 }
 
 export interface ParsedInstagramWebhook {
   messages: InstagramInbound[];
+  comments: InstagramComment[];
   ignored: number;
 }
 
 type Json = Record<string, unknown>;
 
 export function parseInstagramWebhook(body: unknown): ParsedInstagramWebhook {
-  const result: ParsedInstagramWebhook = { messages: [], ignored: 0 };
+  const result: ParsedInstagramWebhook = { messages: [], comments: [], ignored: 0 };
   if (!isObject(body) || body.object !== 'instagram' || !Array.isArray(body.entry)) return result;
 
   for (const entry of body.entry) {
@@ -56,6 +76,17 @@ export function parseInstagramWebhook(body: unknown): ParsedInstagramWebhook {
       : [];
     const messaging: unknown[] = Array.isArray(entry.messaging) ? entry.messaging : [];
     const events: unknown[] = [...messaging, ...changes];
+
+    const commentChanges = Array.isArray(entry.changes)
+      ? entry.changes.filter((change) => isObject(change) && change.field === 'comments')
+      : [];
+    for (const change of commentChanges) {
+      const comment = accountId
+        ? parseComment(accountId, (change as Json).value, entry.time)
+        : null;
+      if (comment) result.comments.push(comment);
+      else result.ignored += 1;
+    }
 
     for (const event of events) {
       const parsed = accountId && isObject(event) ? parseEvent(accountId, event) : null;
@@ -89,6 +120,7 @@ function parseEvent(accountId: string, event: Json): InstagramInbound | null {
   const firstType = attachments.length ? (str(attachments[0].type) ?? 'attachment') : null;
   const storyReply = isObject(message.reply_to) && isObject(message.reply_to.story);
   const storyMention = attachments.some((attachment) => attachment.type === 'story_mention');
+  const sharedPostId = sharedPost(attachments);
 
   let kind: InstagramInbound['kind'];
   let rawType: string;
@@ -120,7 +152,42 @@ function parseEvent(accountId: string, event: Json): InstagramInbound | null {
     rawType,
     choiceId:
       kind === 'text' && isObject(message.quick_reply) ? str(message.quick_reply.payload) : null,
+    sharedPostId: echo ? null : sharedPostId,
   };
+}
+
+/** The shop's own comments and replies inside a thread are not questions to answer. */
+function parseComment(accountId: string, value: unknown, time: unknown): InstagramComment | null {
+  if (!isObject(value)) return null;
+  const from = isObject(value.from) ? value.from : null;
+  const media = isObject(value.media) ? value.media : null;
+  const commentId = str(value.id);
+  const fromId = from ? str(from.id) : null;
+  const mediaId = media ? str(media.id) : null;
+  const text = str(value.text);
+  if (!commentId || !fromId || !mediaId || !text) return null;
+  if (fromId === accountId || str(value.parent_id)) return null;
+  return {
+    accountId,
+    commentId,
+    mediaId,
+    text,
+    fromId,
+    username: from ? str(from.username) : null,
+    // `entry.time` is in seconds for change events.
+    receivedAt: toDate(time),
+  };
+}
+
+/** A shared post names its media id; a reel its video id. Old "share" links name neither. */
+function sharedPost(attachments: Json[]): string | null {
+  for (const attachment of attachments) {
+    const payload = isObject(attachment.payload) ? attachment.payload : null;
+    if (!payload) continue;
+    if (attachment.type === 'ig_post') return str(payload.ig_post_media_id);
+    if (attachment.type === 'ig_reel') return str(payload.reel_video_id);
+  }
+  return null;
 }
 
 /**
@@ -147,6 +214,7 @@ function parsePostback(accountId: string, event: Json): InstagramInbound | null 
     appId: null,
     rawType: 'postback',
     choiceId: payload,
+    sharedPostId: null,
   };
 }
 
