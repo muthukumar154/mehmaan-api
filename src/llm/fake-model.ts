@@ -23,6 +23,8 @@ const MAX_REPLY_CHARS = 600;
 const ROUTER_MARKER = 'ROUTER CLASSIFIER';
 /** Must match VERIFIER_MARKER in agent/orchestrator/verifier.ts. */
 const VERIFIER_MARKER = 'GROUNDING VERIFIER';
+/** Must match SHOP_ANSWER_MARKER in src/retail/shop-answer.ts. */
+const SHOP_ANSWER_MARKER = 'SHOP ASSISTANT';
 /** Must match JUDGE_MARKER in src/agent/judge.ts. */
 const JUDGE_MARKER = 'REPLY JUDGE';
 
@@ -61,6 +63,18 @@ export function fakeCompletion(request: CompletionRequest): string {
       unsupported: sentencesWithClaims.map((sentence) => sentence.trim()),
       revisedReply: `${kept ? `${kept} ` : ''}The hotel team will confirm that detail.`,
     });
+  }
+
+  // A shop's own information: the first line that shares a word with the question.
+  if (request.system.startsWith(SHOP_ANSWER_MARKER)) {
+    const material = request.system.slice(request.system.lastIndexOf('\nMATERIAL\n') + 10);
+    const asked = guestMessage.toLowerCase().match(/\p{L}{3,}/gu) ?? [];
+    const line = material
+      .split('\n')
+      .find(
+        (text) => /[.!]$/.test(text.trim()) && asked.some((w) => text.toLowerCase().includes(w)),
+      );
+    return JSON.stringify({ answered: Boolean(line), reply: line ?? '', needsOwner: false });
   }
 
   // The orchestrator's router: pick the agent that owns the keyword intent.

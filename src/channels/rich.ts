@@ -21,6 +21,15 @@ export interface ContentCard {
   value: string;
   /** Room cards only: the parts the web widget lays out (additive). */
   room?: RoomCardDetail | null;
+  /** Product cards only: what can be tapped instead of one Explore button. */
+  buttons?: CardButton[];
+}
+
+export interface CardButton {
+  id: string;
+  title: string;
+  /** What the customer would have typed. */
+  value: string;
 }
 
 export interface RoomCardDetail {
@@ -50,8 +59,11 @@ export interface ContentDocument {
 
 /** Stored in the outbound message payload as `content` (additive). */
 export interface ContentPayload {
-  /** `rooms`: available rooms from the booking provider, shown like a category. */
-  kind: 'category' | 'item' | 'rooms';
+  /**
+   * `rooms`: available rooms from the booking provider, shown like a category.
+   * `product`: one card with its own buttons; the reply text goes with it.
+   */
+  kind: 'category' | 'item' | 'rooms' | 'product';
   categoryId: string;
   categoryName: string;
   itemIds: string[];
@@ -93,7 +105,14 @@ export interface RichCardMessage {
   /** Empty when the channel's cards carry no body. */
   body: string;
   buttonLabel: string;
-  cards: Array<{ id: string; title: string; subtitle: string; imageUrl: string }>;
+  cards: Array<{
+    id: string;
+    title: string;
+    subtitle: string;
+    imageUrl: string;
+    /** Replaces the one button called `buttonLabel`. */
+    buttons?: Array<{ id: string; title: string }>;
+  }>;
 }
 
 export type OutboundRich =
@@ -102,8 +121,13 @@ export type OutboundRich =
   | { kind: 'video'; url: string; caption: string | null }
   | { kind: 'document'; url: string; filename: string; caption: string | null }
   | { kind: 'text'; body: string }
-  /** One card: its photo above the text, with one button (sent as interactive). */
-  | { kind: 'photoButton'; imageUrl: string; body: string; button: { id: string; title: string } }
+  /** One card: its photo above the text, with buttons (sent as interactive). */
+  | {
+      kind: 'photoButton';
+      imageUrl: string;
+      body: string;
+      buttons: Array<{ id: string; title: string }>;
+    }
   | { kind: 'link'; body: string; label: string; url: string };
 
 export interface RichPlan {
@@ -123,6 +147,7 @@ export function planRich(
   if (!limits) return null;
   const body = reply.trim();
   if (!body) return null;
+  if (content.kind === 'product') return planProduct(content, body, limits);
   return content.kind === 'item' ? planItem(content, body, limits) : planCategory(content, limits);
 }
 
@@ -181,13 +206,59 @@ function planSingleCard(content: ContentPayload, card: ContentCard, limits: Rich
         kind: 'photoButton',
         imageUrl: card.imageUrl as string,
         body: clip(body, Math.min(limits.textChars, 1024)),
-        button: {
-          id: card.id,
-          title: clip(content.kind === 'rooms' ? BOOK_NOW : EXPLORE, limits.cardButtonChars),
-        },
+        buttons: [
+          {
+            id: card.id,
+            title: clip(content.kind === 'rooms' ? BOOK_NOW : EXPLORE, limits.cardButtonChars),
+          },
+        ],
       },
     ],
     stored: { kind: 'cards', options: [{ id: card.id, title: card.title, value: card.value }] },
+  };
+}
+
+/**
+ * One product: its photo with the answer and buttons in a single message where
+ * the channel can do that (WhatsApp), else the answer and then the card.
+ */
+function planProduct(content: ContentPayload, body: string, limits: RichLimits): RichPlan | null {
+  const card = content.cards[0];
+  if (!card?.imageUrl || !card.buttons?.length || body.length > limits.textChars) return null;
+  const buttons = card.buttons.map(({ id, title }) => ({
+    id,
+    title: clip(title, limits.cardButtonChars),
+  }));
+  const stored: StoredInteractive = {
+    kind: 'cards',
+    options: card.buttons.map(({ id, title, value }) => ({ id, title, value })),
+  };
+  if (limits.singleCard) {
+    if (body.length > 1_024) return null;
+    return {
+      messages: [{ kind: 'photoButton', imageUrl: card.imageUrl, body, buttons }],
+      stored,
+    };
+  }
+  return {
+    messages: [
+      { kind: 'text', body },
+      {
+        kind: 'cards',
+        body: '',
+        buttonLabel: '',
+        cards: [
+          {
+            id: card.id,
+            title: clip(card.title, limits.cardTitleChars),
+            subtitle: clip(card.subtitle, limits.cardSubtitleChars),
+            imageUrl: card.imageUrl,
+            buttons,
+          },
+        ],
+      },
+    ],
+    stored,
   };
 }
 
@@ -294,8 +365,14 @@ function clip(text: string, max: number): string {
 export function readContentPayload(payload: unknown): ContentPayload | null {
   if (!isRecord(payload) || !isRecord(payload.content)) return null;
   const content = payload.content;
-  if (content.kind !== 'category' && content.kind !== 'item' && content.kind !== 'rooms')
+  if (
+    content.kind !== 'category' &&
+    content.kind !== 'item' &&
+    content.kind !== 'rooms' &&
+    content.kind !== 'product'
+  ) {
     return null;
+  }
   const categoryId = asString(content.categoryId);
   const categoryName = asString(content.categoryName);
   if (!categoryId || !categoryName) return null;
@@ -316,6 +393,7 @@ export function readContentPayload(payload: unknown): ContentPayload | null {
         imageUrl: asString(card.imageUrl),
         value,
         room: readRoomDetail(card.room),
+        ...(Array.isArray(card.buttons) ? { buttons: readButtons(card.buttons) } : {}),
       },
     ];
   });
@@ -376,6 +454,16 @@ function readRoomDetail(raw: unknown): RoomCardDetail | null {
     nights: num(raw.nights),
     roomsLeft: num(raw.roomsLeft),
   };
+}
+
+function readButtons(raw: unknown[]): CardButton[] {
+  return raw.flatMap((button) => {
+    if (!isRecord(button)) return [];
+    const id = asString(button.id);
+    const title = asString(button.title);
+    const value = asString(button.value);
+    return id && title && value ? [{ id, title, value }] : [];
+  });
 }
 
 function readVideo(raw: unknown): { url: string } | null {

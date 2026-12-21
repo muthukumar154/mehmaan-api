@@ -3,10 +3,11 @@ import type { Hotel } from '../generated/prisma-mongo';
 import { ConfigService } from '../config/config.service';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { HotelSecretService } from './hotel-secret.service';
+import { MetaAppService, type MetaAppCredentials } from './meta-app.service';
 import { MetaGraph, MetaGraphError } from './meta-graph';
 
 /**
- * Connects a hotel's WhatsApp number or Instagram account to our Meta app
+ * Connects a hotel's WhatsApp number or Instagram account to its Meta app
  * from the admin console, doing what `pnpm wa:* / ig:*` do on the command line.
  *
  * A pasted token is checked with Meta before anything is stored: a wrong
@@ -88,7 +89,23 @@ export class MetaConnectService {
     private readonly secrets: HotelSecretService,
     private readonly hotels: HotelRepository,
     private readonly config: ConfigService,
+    private readonly app: MetaAppService,
   ) {}
+
+  /** Asks Meta whether the id and secret belong together; returns the app's name. */
+  async verifyApp(app: MetaAppCredentials): Promise<string | null> {
+    try {
+      const found = await this.graph.request<{ name?: string }>(
+        'GET',
+        `${this.waBase}/${app.id}`,
+        { fields: 'id,name' },
+        `${app.id}|${app.secret}`,
+      );
+      return found.name ?? null;
+    } catch (error) {
+      throw new BadRequestException(`Meta rejected the app id or secret: ${message(error)}`);
+    }
+  }
 
   // ── WhatsApp ─────────────────────────────────────────────────────────
 
@@ -210,7 +227,7 @@ export class MetaConnectService {
           {},
           credentials.token,
         );
-        const appId = this.config.metaAppId;
+        const appId = await this.app.appId(hotel.id);
         const list = apps.data ?? [];
         const ours = appId
           ? list.some((app) => app.whatsapp_business_api_data?.id === appId || app.id === appId)
@@ -229,14 +246,14 @@ export class MetaConnectService {
       }
     }
 
-    checks.push(await this.appWebhookCheck('whatsapp'));
+    checks.push(await this.appWebhookCheck('whatsapp', hotel));
     checks.push(
-      this.config.isWhatsAppConfigured
-        ? ok('signature', 'Webhook security', 'App secret and verify token are set on the server.')
+      (await this.app.webhookSecret('whatsapp', hotel.id)) && this.config.whatsappVerifyToken
+        ? ok('signature', 'Webhook security', 'App secret and verify token are set.')
         : fail(
             'signature',
             'Webhook security',
-            'Set WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN on the server.',
+            'Set the Meta app above, and WHATSAPP_VERIFY_TOKEN on the server.',
           ),
     );
     if (!hotel.channel.whatsappEnabled) {
@@ -255,7 +272,7 @@ export class MetaConnectService {
     const token = input.token?.trim() || stored?.token;
     if (!token) throw new BadRequestException('Paste the Instagram access token.');
 
-    const info = await this.inspectToken(token);
+    const info = await this.inspectToken(hotel, token);
     if (!info.valid)
       throw new BadRequestException(
         `Meta says the token is not valid: ${info.error ?? 'unknown reason'}`,
@@ -367,7 +384,7 @@ export class MetaConnectService {
 
     let info: TokenInfo;
     try {
-      info = await this.inspectToken(credentials.token);
+      info = await this.inspectToken(hotel, credentials.token);
     } catch (error) {
       checks.push(fail('token', 'Token', message(error)));
       return result('instagram', checks, account);
@@ -412,14 +429,14 @@ export class MetaConnectService {
       checks.push(fail('account', 'Account', message(error)));
     }
 
-    checks.push(await this.appWebhookCheck('instagram'));
+    checks.push(await this.appWebhookCheck('instagram', hotel));
     checks.push(
-      this.config.isInstagramConfigured
-        ? ok('signature', 'Webhook security', 'App secret and verify token are set on the server.')
+      (await this.app.webhookSecret('instagram', hotel.id)) && this.config.instagramVerifyToken
+        ? ok('signature', 'Webhook security', 'App secret and verify token are set.')
         : fail(
             'signature',
             'Webhook security',
-            'Set META_APP_SECRET and INSTAGRAM_VERIFY_TOKEN on the server.',
+            'Set the Meta app above, and INSTAGRAM_VERIFY_TOKEN on the server.',
           ),
     );
     if (!hotel.channel.instagramEnabled) {
@@ -428,16 +445,16 @@ export class MetaConnectService {
     return result('instagram', checks, account);
   }
 
-  // ── App webhook (shared by every hotel) ──────────────────────────────
+  // ── App webhook (shared by every hotel on the same app) ──────────────────────────────
 
   /** Points the Meta app's webhook for this channel at this server. */
   async registerWebhook(
+    hotel: Hotel,
     channel: 'whatsapp' | 'instagram',
     rawUrl?: string | null,
   ): Promise<ConnectionCheck> {
-    const app = this.appCredentials();
-    if (!app)
-      throw new BadRequestException('Set META_APP_ID and META_APP_SECRET on the server first.');
+    const app = await this.appCredentials(hotel);
+    if (!app) throw new BadRequestException("Set this business's Meta app first.");
     const verifyToken =
       channel === 'whatsapp' ? this.config.whatsappVerifyToken : this.config.instagramVerifyToken;
     if (!verifyToken) {
@@ -469,13 +486,15 @@ export class MetaConnectService {
       throw new BadRequestException(`Meta did not accept the webhook: ${message(error)}`);
     }
     this.logger.log(`Registered the ${channel} webhook at ${callbackUrl}`);
-    return this.appWebhookCheck(channel);
+    return this.appWebhookCheck(channel, hotel);
   }
 
-  private async appWebhookCheck(channel: 'whatsapp' | 'instagram'): Promise<ConnectionCheck> {
-    const app = this.appCredentials();
-    if (!app)
-      return skip('webhook', 'App webhook', 'META_APP_ID / META_APP_SECRET not set; cannot check.');
+  private async appWebhookCheck(
+    channel: 'whatsapp' | 'instagram',
+    hotel: Hotel,
+  ): Promise<ConnectionCheck> {
+    const app = await this.appCredentials(hotel);
+    if (!app) return skip('webhook', 'App webhook', 'No Meta app is set; cannot check.');
     try {
       const { data } = await this.graph.request<AppSubscriptions>(
         'GET',
@@ -517,10 +536,9 @@ export class MetaConnectService {
 
   // ── helpers ──────────────────────────────────────────────────────────
 
-  private async inspectToken(token: string): Promise<TokenInfo> {
-    const app = this.appCredentials();
-    if (!app)
-      throw new BadRequestException('Set META_APP_ID and META_APP_SECRET on the server first.');
+  private async inspectToken(hotel: Hotel, token: string): Promise<TokenInfo> {
+    const app = await this.appCredentials(hotel);
+    if (!app) throw new BadRequestException("Set this business's Meta app first.");
     const response = await this.graph.request<DebugToken>(
       'GET',
       `${this.igBase}/debug_token`,
@@ -538,10 +556,9 @@ export class MetaConnectService {
     };
   }
 
-  private appCredentials(): { id: string; token: string } | null {
-    const id = this.config.metaAppId;
-    const secret = this.config.metaAppSecret;
-    return id && secret ? { id, token: `${id}|${secret}` } : null;
+  private async appCredentials(hotel: Hotel): Promise<{ id: string; token: string } | null> {
+    const app = await this.app.credentials(hotel.id);
+    return app ? { id: app.id, token: `${app.id}|${app.secret}` } : null;
   }
 
   callbackUrl(channel: 'whatsapp' | 'instagram'): string {

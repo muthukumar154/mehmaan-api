@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { Conversation, Prisma } from '../../../generated/prisma-mongo';
+import type { Conversation, Prisma, RetailState } from '../../../generated/prisma-mongo';
 import { mongoClient } from '../../mongo.client';
 
 /** Turns kept inline on the conversation document. */
@@ -34,6 +34,14 @@ function toPrismaMessage(message: InlineMessage): Prisma.ConversationMessageCrea
     ...(message.payload === undefined ? {} : { payload: message.payload }),
   };
 }
+
+/**
+ * Chats a person should answer. A question left for a shop's owner counts too,
+ * although the assistant is still on.
+ */
+const WAITING_FOR_STAFF = {
+  OR: [{ status: 'waiting_human' }, { ownerAttention: { is: { question: { gt: '' } } } }],
+} satisfies Prisma.ConversationWhereInput;
 
 @Injectable()
 export class ConversationRepository {
@@ -133,7 +141,7 @@ export class ConversationRepository {
   async overviewCounts(hotelId: string, since: Date) {
     const [total, waitingHuman, activeToday, byChannel] = await Promise.all([
       this.client.conversation.count({ where: { hotelId } }),
-      this.client.conversation.count({ where: { hotelId, status: 'waiting_human' } }),
+      this.client.conversation.count({ where: { hotelId, ...WAITING_FOR_STAFF } }),
       this.client.conversation.count({ where: { hotelId, lastMessageAt: { gte: since } } }),
       this.client.conversation.groupBy({ by: ['channel'], where: { hotelId }, _count: true }),
     ]);
@@ -170,6 +178,36 @@ export class ConversationRepository {
           requestedAt: new Date(),
           reason: handoff.reason ?? null,
         },
+      },
+    });
+  }
+
+  async setRetailState(id: string, retail: RetailState): Promise<void> {
+    await this.client.conversation.update({ where: { id }, data: { retail: { set: retail } } });
+  }
+
+  /** A question for the shop's owner; the assistant keeps answering others. */
+  async setOwnerAttention(id: string, question: string): Promise<void> {
+    await this.client.conversation.update({
+      where: { id },
+      data: { ownerAttention: { set: { question, at: new Date() } } },
+    });
+  }
+
+  /** Staff have dealt with the question. */
+  async clearOwnerAttention(id: string): Promise<void> {
+    await this.client.conversation.update({ where: { id }, data: { ownerAttention: null } });
+  }
+
+  /** The assistant answers again in a chat that stays open. */
+  async resumeBot(id: string): Promise<void> {
+    await this.client.conversation.update({
+      where: { id },
+      data: {
+        status: 'active',
+        botPaused: false,
+        handoff: { requestedAt: null, reason: null },
+        ownerAttention: null,
       },
     });
   }
@@ -239,6 +277,7 @@ export class ConversationRepository {
         assignedTo: null,
         assignedAt: null,
         handoff: { requestedAt: null, reason: null },
+        ownerAttention: null,
       },
     });
   }
@@ -273,7 +312,11 @@ export class ConversationRepository {
 
     const where: Prisma.ConversationWhereInput = {
       hotelId,
-      ...(params.status ? { status: params.status } : {}),
+      ...(params.status === 'waiting_human'
+        ? WAITING_FOR_STAFF
+        : params.status
+          ? { status: params.status }
+          : {}),
       ...(typeof params.assignedTo === 'string' ? { assignedTo: params.assignedTo } : {}),
       ...(matchedIds ? { id: { in: matchedIds } } : {}),
     };

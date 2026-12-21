@@ -12,7 +12,7 @@ import {
 import { z } from 'zod';
 import type { Hotel, Reservation } from '../generated/prisma-mongo';
 import { CurrentActor, CurrentHotel } from '../auth/current-user.decorator';
-import { HotelScoped, RequirePermission } from '../auth/decorators';
+import { ForIndustry, HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { ZodPipe } from '../common/zod.pipe';
 import { ReservationService } from '../booking/direct/reservation.service';
@@ -40,6 +40,7 @@ const ACTIONS: Record<string, ReservationAction> = {
  */
 @Controller('api/hotels/:slug/reservations')
 @HotelScoped()
+@ForIndustry('hotel')
 export class ReservationsController {
   constructor(
     private readonly reservations: ReservationService,

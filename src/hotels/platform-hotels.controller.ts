@@ -29,7 +29,7 @@ import {
 } from '../agent/orchestrator/agent-config';
 import { auth } from '../auth/auth';
 import { CurrentActor, CurrentHotel } from '../auth/current-user.decorator';
-import { HotelScoped, RequirePermission } from '../auth/decorators';
+import { ForIndustry, HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { toHeaders } from '../auth/request-context';
 import { QuoteService } from '../booking/quote.service';
@@ -171,6 +171,7 @@ export class PlatformHotelsController {
   }
 
   @Patch('booking')
+  @ForIndustry('hotel')
   async updateBooking(
     @CurrentHotel() hotel: Hotel,
     @CurrentActor() actor: Actor,

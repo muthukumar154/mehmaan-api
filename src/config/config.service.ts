@@ -224,13 +224,11 @@ export class ConfigService {
     return this.env.WHATSAPP_GRAPH_BASE.replace(/\/+$/, '');
   }
 
-  /** Signature verification and the GET handshake both need these. */
-  get isWhatsAppConfigured(): boolean {
-    return Boolean(this.whatsappAppSecret && this.whatsappVerifyToken);
-  }
-
   // ── Meta app ───────────────────────────────────────────────────────
-  /** The Meta app that owns both channels; Unified Login uses its id/secret. */
+  /**
+   * The Meta app for businesses that have not saved their own in the console.
+   * Read it through MetaAppService.
+   */
   get metaAppId(): string | undefined {
     return clean(this.env.META_APP_ID) ?? clean(this.env.WHATSAPP_APP_ID);
   }
@@ -251,10 +249,6 @@ export class ConfigService {
   /** Unified Login calls graph.facebook.com, the same host as WhatsApp. */
   get instagramGraphBase(): string {
     return this.whatsappGraphBase;
-  }
-
-  get isInstagramConfigured(): boolean {
-    return Boolean(this.metaAppSecret && this.instagramVerifyToken);
   }
 
   // ── Observability ──────────────────────────────────────────────────

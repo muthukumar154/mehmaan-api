@@ -18,7 +18,7 @@ import type { Request } from 'express';
 import { z } from 'zod';
 import type { Hotel, Prisma } from '../../generated/prisma-mongo';
 import { CurrentActor, CurrentHotel } from '../../auth/current-user.decorator';
-import { HotelScoped, RequirePermission } from '../../auth/decorators';
+import { ForIndustry, HotelScoped, RequirePermission } from '../../auth/decorators';
 import type { Actor } from '../../auth/policy';
 import { ZodPipe } from '../../common/zod.pipe';
 import { ConfigService } from '../../config/config.service';
@@ -189,6 +189,7 @@ const ADMIN_ONLY_POLICY_FIELDS = ['enabled', 'gstin', 'legalName'] as const;
  */
 @Controller('api/hotels/:slug/booking-engine')
 @HotelScoped()
+@ForIndustry('hotel')
 export class BookingSetupController {
   constructor(
     private readonly setup: BookingSetupService,

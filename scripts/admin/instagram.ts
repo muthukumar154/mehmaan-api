@@ -7,6 +7,7 @@ import { HotelSecretService } from '../../src/hotels/hotel-secret.service';
 import { ConfigService } from '../../src/config/config.service';
 import { HotelSecretRepository } from '../../src/prisma/mongo/repositories/hotel-secret.repository';
 import { HotelRepository } from '../../src/prisma/mongo/repositories/hotel.repository';
+import { MetaAppService } from '../../src/hotels/meta-app.service';
 import { mongoClient } from '../../src/prisma/mongo.client';
 import { expiryWarning } from '../../src/instagram/token-expiry.service';
 import { inspectInstagramToken, type InstagramTokenInfo } from '../../src/instagram/token-info';
@@ -56,6 +57,7 @@ async function main(): Promise<void> {
   const base = `${config.instagramGraphBase}/${config.instagramApiVersion}`;
   const hotels = new HotelRepository();
   const secrets = new HotelSecretService(new HotelSecretRepository(), config);
+  const metaApp = new MetaAppService(new HotelSecretRepository(), config);
 
   await mongoClient.$connect();
   try {
@@ -72,7 +74,7 @@ async function main(): Promise<void> {
       const token = await promptHidden('Instagram (Unified login) access token (input hidden): ');
       if (!token) throw new Error('A token is required.');
 
-      const info = await inspectInstagramToken(config, token);
+      const info = await inspectInstagramToken(config, await metaApp.credentials(hotel.id), token);
       if (!info.valid) throw new Error(`Meta says the token is not valid: ${info.error ?? '?'}`);
       warnMissingScopes(info);
 
@@ -117,12 +119,15 @@ async function main(): Promise<void> {
     const accountId = hotel.channel.instagramAccountId;
     if (!accountId) throw new Error('Hotel has no channel.instagramAccountId set.');
 
-    const info = await inspectInstagramToken(config, credentials.token).catch((error: Error) => {
-      throw new Error(
-        `Meta could not read the stored token (${error.message}). It is probably an old ` +
-          'Instagram-login token: run pnpm ig:set-secret with a Unified login token.',
-      );
-    });
+    const app = await metaApp.credentials(hotel.id);
+    const info = await inspectInstagramToken(config, app, credentials.token).catch(
+      (error: Error) => {
+        throw new Error(
+          `Meta could not read the stored token (${error.message}). It is probably an old ` +
+            'Instagram-login token: run pnpm ig:set-secret with a Unified login token.',
+        );
+      },
+    );
     const accounts = info.valid ? await listAccounts(base, credentials.token) : [];
     const subscribed = info.valid
       ? await graph<{ data: Array<{ subscribed_fields?: string[] }> }>(
@@ -158,7 +163,7 @@ async function main(): Promise<void> {
     console.log(`scopes:           ${info.scopes.join(', ') || '(none)'}`);
     console.log(`subscribed:       ${fields.join(', ') || '(none)'}`);
     console.log(
-      `webhook config:   ${config.isInstagramConfigured ? 'ok' : 'MISSING META_APP_SECRET or INSTAGRAM_VERIFY_TOKEN'}`,
+      `webhook config:   ${app && config.instagramVerifyToken ? 'ok' : 'MISSING Meta app or INSTAGRAM_VERIFY_TOKEN'}`,
     );
     console.log(`webhook URL:      ${config.appBaseUrl}/api/webhooks/instagram`);
     warnMissingScopes(info);

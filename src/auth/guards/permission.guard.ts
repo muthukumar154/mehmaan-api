@@ -8,9 +8,16 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import type { Hotel } from '../../generated/prisma-mongo';
 import { HotelRepository } from '../../prisma/mongo/repositories/hotel.repository';
 import { MemberRepository } from '../../prisma/mongo/repositories/organization.repository';
-import { HOTEL_SCOPED_KEY, IS_PUBLIC_KEY, REQUIRE_PERMISSION_KEY } from '../decorators';
+import { industryOf, type Industry } from '../../hotels/industry';
+import {
+  HOTEL_SCOPED_KEY,
+  INDUSTRY_KEY,
+  IS_PUBLIC_KEY,
+  REQUIRE_PERMISSION_KEY,
+} from '../decorators';
 import {
   actorCan,
   buildActor,
@@ -80,7 +87,11 @@ export class PermissionGuard implements CanActivate {
     if (required === 'platform:manage') {
       if (!actor.platformAdmin) throw new ForbiddenException('Platform administrators only.');
       // Platform routes may still act on one hotel (e.g. /api/admin/hotels/:slug).
-      if (scoped) request.hotel = await this.resolveHotel(request);
+      if (scoped) {
+        const hotel = await this.resolveHotel(request);
+        this.checkIndustry(context, hotel);
+        request.hotel = hotel;
+      }
       return true;
     }
 
@@ -91,6 +102,8 @@ export class PermissionGuard implements CanActivate {
         throw new ForbiddenException(`Missing permission: ${required}.`);
       }
 
+      // After the permission check, so a stranger cannot learn the industry.
+      this.checkIndustry(context, hotel);
       request.hotel = hotel;
       return true;
     }
@@ -102,6 +115,16 @@ export class PermissionGuard implements CanActivate {
     );
     if (!allowedSomewhere) throw new ForbiddenException(`Missing permission: ${required}.`);
     return true;
+  }
+
+  private checkIndustry(context: ExecutionContext, hotel: Hotel): void {
+    const industry = this.reflector.getAllAndOverride<Industry>(INDUSTRY_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (industry && industryOf(hotel) !== industry) {
+      throw new NotFoundException('Not available for this business.');
+    }
   }
 
   private async resolveHotel(request: Request) {

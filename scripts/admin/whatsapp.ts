@@ -7,6 +7,7 @@ import { HotelSecretService } from '../../src/hotels/hotel-secret.service';
 import { ConfigService } from '../../src/config/config.service';
 import { HotelSecretRepository } from '../../src/prisma/mongo/repositories/hotel-secret.repository';
 import { HotelRepository } from '../../src/prisma/mongo/repositories/hotel.repository';
+import { MetaAppService } from '../../src/hotels/meta-app.service';
 import { mongoClient } from '../../src/prisma/mongo.client';
 import { prompt, promptHidden } from './prompt';
 
@@ -97,13 +98,17 @@ async function main(): Promise<void> {
       throw new Error(`Meta rejected the token: ${payload.error?.message ?? response.statusText}`);
     }
 
+    const appSecret = await new MetaAppService(new HotelSecretRepository(), config).webhookSecret(
+      'whatsapp',
+      hotel.id,
+    );
     console.log(`hotel:            ${hotel.slug}`);
     console.log(`phone_number_id:  ${phoneNumberId}`);
     console.log(`display number:   ${payload.display_phone_number ?? '(unknown)'}`);
     console.log(`verified name:    ${payload.verified_name ?? '(unknown)'}`);
     console.log(`quality:          ${payload.quality_rating ?? '(unknown)'}`);
     console.log(
-      `signature config: ${config.isWhatsAppConfigured ? 'ok' : 'MISSING app secret or verify token'}`,
+      `signature config: ${appSecret && config.whatsappVerifyToken ? 'ok' : 'MISSING app secret or verify token'}`,
     );
     console.log(`webhook URL:      ${config.appBaseUrl}/api/webhooks/whatsapp`);
   } finally {

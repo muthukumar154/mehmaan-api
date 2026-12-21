@@ -236,6 +236,9 @@ model Hotel {
   organizationId String @unique
   slug           String @unique
   name           String
+  /// hotel | retail. Missing means hotel, so existing documents need no
+  /// backfill. Read it through industryOf(), never directly.
+  industry       String?
   timezone       String @default("Asia/Kolkata")
   status         String @default("active")
 
@@ -269,6 +272,9 @@ model HotelSecret {
   djuboApiKey                String?
   djuboHotelId               String?
   djuboTaHotelId             String?
+  /// The business's own Meta app; without one it uses the app in the server env.
+  metaAppId                  String?
+  metaAppSecret              String?
   updatedAt                  DateTime  @updatedAt
 
   @@map("hotel_secrets")
@@ -317,6 +323,21 @@ type ConversationContext {
   lastAskedAt   DateTime?
 }
 
+type RetailState {
+  /// The product being discussed, for follow-ups like "XL iruka?".
+  productId      String?
+  productAt      DateTime?
+  /// Set when the customer was asked which product they mean.
+  askedProductAt DateTime?
+  /// Set when the customer was told the price is fixed.
+  fixedPriceAt   DateTime?
+}
+
+type OwnerAttention {
+  question String
+  at       DateTime
+}
+
 model Conversation {
   id            String @id @map("_id")
   hotelId       String
@@ -327,6 +348,11 @@ model Conversation {
   status  String               @default("active")
   handoff ConversationHandoff?
   context ConversationContext?
+  /// Shops only: what the assistant remembers between messages.
+  retail  RetailState?
+  /// Shops only: a question the assistant could not answer. Unlike `handoff`
+  /// it does not stop the assistant.
+  ownerAttention OwnerAttention?
 
   facts               Json?
   botPaused           Boolean   @default(false)
@@ -866,4 +892,108 @@ model ReservationEvent {
 
   @@index([reservationId, createdAt])
   @@map("reservation_events")
+}
+
+// ── Retail: products ─────────────────────────────────────────────────────
+
+/// Body measurements in inches that a size fits. Either end may be missing.
+type SizeChartRow {
+  size     String
+  bustMin  Float?
+  bustMax  Float?
+  waistMin Float?
+  waistMax Float?
+  hipMin   Float?
+  hipMax   Float?
+}
+
+/// Which of the product's colours a photo shows.
+type PhotoColour {
+  fileId String
+  colour String
+}
+
+model Product {
+  id           String         @id @map("_id")
+  hotelId      String
+  /// As the shop writes it ("KUR-101").
+  code         String
+  /// Upper-case letters and digits only ("KUR101"), so "kur 101" finds it.
+  codeKey      String
+  /// A ready-made type from src/retail/products/product-types.ts, or one of
+  /// the shop's own (ShopProductTypes.custom).
+  type         String
+  name         String
+  description  String?
+  /// Integer paise.
+  price        Int
+  offerPrice   Int?
+  /// StoredFile ids, in display order.
+  photoFileIds String[]
+  /// Only for photos the owner marked.
+  photoColours PhotoColour[]
+  /// Details for this type, keyed as in product-types.ts.
+  attributes   Json?
+  /// Replaces the shop's chart for this type when it has rows.
+  sizeChart    SizeChartRow[]
+  active       Boolean        @default(true)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  @@unique([hotelId, codeKey])
+  @@index([hotelId, createdAt])
+  @@map("products")
+}
+
+/// One colour and size of a product. Separate documents, so a stock change
+/// never overwrites another.
+model ProductVariant {
+  id        String   @id @map("_id")
+  hotelId   String
+  productId String
+  /// Empty when the product does not come in different colours.
+  colour    String   @default("")
+  size      String
+  inStock   Boolean  @default(true)
+  /// Pieces left; null when the shop does not count them.
+  count     Int?
+  sortOrder Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([productId, colour, size])
+  @@index([hotelId])
+  @@map("product_variants")
+}
+
+model SizeChart {
+  id        String         @id @map("_id")
+  hotelId   String
+  type      String
+  rows      SizeChartRow[]
+  updatedAt DateTime       @updatedAt
+
+  @@unique([hotelId, type])
+  @@map("size_charts")
+}
+
+/// Which product types a shop sells, and the ones it made itself. One document
+/// per shop, created when the shop first changes them.
+model ShopProductTypes {
+  /// The shop's id, so no extra index is needed.
+  hotelId   String              @id @map("_id")
+  /// Type ids offered for new products.
+  enabled   String[]
+  custom    CustomProductType[]
+  updatedAt DateTime            @updatedAt
+
+  @@map("shop_product_types")
+}
+
+type CustomProductType {
+  id     String
+  name   String
+  prefix String
+  sizes  String[]
+  /// Sizes follow body measurements, so it has a size chart.
+  chart  Boolean
 }

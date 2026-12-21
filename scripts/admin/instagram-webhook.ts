@@ -4,6 +4,10 @@ import * as dotenv from 'dotenv';
 dotenv.config();
 
 import { ConfigService } from '../../src/config/config.service';
+import { MetaAppService } from '../../src/hotels/meta-app.service';
+import { HotelRepository } from '../../src/prisma/mongo/repositories/hotel.repository';
+import { HotelSecretRepository } from '../../src/prisma/mongo/repositories/hotel-secret.repository';
+import { mongoClient } from '../../src/prisma/mongo.client';
 import {
   flag,
   graph,
@@ -19,11 +23,11 @@ import {
  * save, then subscribing to `messages`. Unified Login notifications go to this
  * app-level `instagram` object.
  *
- *   pnpm ig:webhook --url https://<tunnel>.trycloudflare.com
- *   pnpm ig:webhook --status
+ *   pnpm ig:webhook --hotel <slug> --url https://<tunnel>.trycloudflare.com
+ *   pnpm ig:webhook --hotel <slug> --status
  *
- * It uses the Meta app id/secret: META_APP_ID/META_APP_SECRET, falling back to
- * WHATSAPP_APP_ID/WHATSAPP_APP_SECRET (the same app). The handshake token is
+ * It uses the Meta app saved for that hotel, else the one in .env
+ * (see MetaAppService). The handshake token is
  * INSTAGRAM_VERIFY_TOKEN. Each hotel's account is subscribed by pnpm ig:set-secret.
  */
 
@@ -34,14 +38,16 @@ const FIELDS = ['messages', 'messaging_postbacks'];
 
 async function main(): Promise<void> {
   const config = new ConfigService();
-  const appId = flag('app-id') ?? config.metaAppId;
-  const appSecret = config.metaAppSecret;
+  const slug = flag('hotel');
+  const hotel = slug ? await new HotelRepository().findBySlug(slug) : null;
+  if (!hotel) throw new Error('Pass --hotel <slug>: each business can have its own Meta app.');
+  const app = await new MetaAppService(new HotelSecretRepository(), config).credentials(hotel.id);
+  if (!app) throw new Error(`${hotel.slug} has no Meta app, and the server env has none either.`);
+  const appId = flag('app-id') ?? app.id;
   const verifyToken = config.instagramVerifyToken;
   const base = `${config.instagramGraphBase}/${config.instagramApiVersion}`;
 
-  if (!appId) throw new Error('Set META_APP_ID (or WHATSAPP_APP_ID) in .env, or pass --app-id.');
-  if (!appSecret) throw new Error('Set META_APP_SECRET (or WHATSAPP_APP_SECRET) in .env.');
-  const appToken = `${appId}|${appSecret}`;
+  const appToken = `${appId}|${app.secret}`;
 
   if (hasFlag('status')) {
     await printSubscription({ base, appId, appToken, object: OBJECT, fields: FIELDS });
@@ -71,7 +77,9 @@ async function main(): Promise<void> {
   await printSubscription({ base, appId, appToken, object: OBJECT, fields: FIELDS });
 }
 
-main().catch((error: unknown) => {
-  console.error('Webhook setup failed:', error instanceof Error ? error.message : error);
-  process.exitCode = 1;
-});
+main()
+  .catch((error: unknown) => {
+    console.error('Webhook setup failed:', error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  })
+  .finally(() => mongoClient.$disconnect());

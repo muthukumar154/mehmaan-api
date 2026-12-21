@@ -100,7 +100,9 @@ export function instagramRichPayload(message: InstagramRichMessage): Record<stri
           title: card.title,
           ...(card.subtitle ? { subtitle: card.subtitle } : {}),
           image_url: card.imageUrl,
-          buttons: [{ type: 'postback', title: message.buttonLabel, payload: card.id }],
+          buttons: (card.buttons ?? [{ id: card.id, title: message.buttonLabel }]).map(
+            (button) => ({ type: 'postback', title: button.title, payload: button.id }),
+          ),
         })),
       },
     },

@@ -25,6 +25,12 @@ export const PERMISSIONS = [
   'rates:manage',
   'reservation:read',
   'reservation:decide',
+  // Retail: the product catalogue, and order requests.
+  'product:read',
+  'product:manage',
+  'product:stock',
+  'order:read',
+  'order:decide',
   'platform:manage',
 ] as const;
 
@@ -65,6 +71,11 @@ const OWNER_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'rates:manage',
   'reservation:read',
   'reservation:decide',
+  'product:read',
+  'product:manage',
+  'product:stock',
+  'order:read',
+  'order:decide',
 ]);
 
 const STAFF_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
@@ -77,6 +88,11 @@ const STAFF_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   // Front-desk staff accept and reject booking requests.
   'reservation:read',
   'reservation:decide',
+  // Shop staff handle orders and stock; only owners change products and prices.
+  'product:read',
+  'product:stock',
+  'order:read',
+  'order:decide',
 ]);
 
 /** Permissions granted by a hotel-level role, ignoring platform admin. */

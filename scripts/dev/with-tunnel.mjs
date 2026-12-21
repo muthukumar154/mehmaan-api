@@ -1,7 +1,7 @@
 // Dev launcher: runs the API in watch mode and, when NGROK_DOMAIN is set, an
 // ngrok tunnel to it so Meta's WhatsApp/Instagram webhooks reach this machine.
 // Stopping this process (Ctrl+C) stops both. Plain Node, no extra dependencies.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -21,14 +21,31 @@ function ngrokBinary() {
 const children = [];
 let stopping = false;
 
+// The Nest CLI runs the API as its own child. On Windows, kill() ends only the
+// CLI at once, which can leave the API running and holding Prisma's engine DLL
+// in dist, so the next start fails with EPERM. Stop the whole tree there.
+function stop(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') {
+    const result = spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    if (!result.error) return;
+  }
+  child.kill();
+}
+
 function stopAll(code = 0) {
   if (stopping) return;
   stopping = true;
-  for (const child of children) if (child.exitCode === null) child.kill();
+  for (const child of children) stop(child);
   setTimeout(() => process.exit(code), 500);
 }
 process.on('SIGINT', () => stopAll(0));
 process.on('SIGTERM', () => stopAll(0));
+// Closing the terminal window.
+process.on('SIGHUP', () => stopAll(0));
 
 if (domain) {
   const ngrok = spawn(

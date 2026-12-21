@@ -7,6 +7,7 @@ import { ConfigService } from '../../src/config/config.service';
 import { HotelSecretService } from '../../src/hotels/hotel-secret.service';
 import { HotelRepository } from '../../src/prisma/mongo/repositories/hotel.repository';
 import { HotelSecretRepository } from '../../src/prisma/mongo/repositories/hotel-secret.repository';
+import { MetaAppService } from '../../src/hotels/meta-app.service';
 import { mongoClient } from '../../src/prisma/mongo.client';
 import { verifyHandshakeToken, verifyMetaSignature } from '../../src/whatsapp/signature';
 
@@ -36,24 +37,32 @@ async function main(): Promise<void> {
 
   const checks: Check[] = [];
 
-  if (!config.isWhatsAppConfigured) {
+  const target = await new HotelRepository().findBySlug(slug);
+  const appSecret = target
+    ? await new MetaAppService(new HotelSecretRepository(), config).webhookSecret(
+        'whatsapp',
+        target.id,
+      )
+    : config.whatsappAppSecret;
+  if (!appSecret || !config.whatsappVerifyToken) {
     console.log('WhatsApp is not configured — skipping live checks.');
-    console.log('Set WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN in .env, then re-run.');
+    console.log('Set the Meta app in the console and WHATSAPP_VERIFY_TOKEN in .env, then re-run.');
     process.exitCode = 0;
+    await mongoClient.$disconnect();
     return;
   }
 
   checks.push({
     name: 'app secret + verify token',
     ok: true,
-    detail: `secret ****${config.whatsappAppSecret!.slice(-4)}`,
+    detail: `secret ****${appSecret.slice(-4)}`,
   });
 
   // A pure self-test proves the signature code is not the broken part when a
   // real webhook is rejected.
   const raw = Buffer.from(`{"object":"whatsapp_business_account"}`);
   const signature = `sha256=${(await import('node:crypto'))
-    .createHmac('sha256', config.whatsappAppSecret!)
+    .createHmac('sha256', appSecret)
     .update(raw)
     .digest('hex')}`;
   checks.push({
@@ -61,7 +70,7 @@ async function main(): Promise<void> {
     ok: verifyMetaSignature({
       rawBody: raw,
       header: signature,
-      appSecret: config.whatsappAppSecret,
+      appSecret,
     }),
     detail: 'HMAC over the raw body',
   });
@@ -75,7 +84,7 @@ async function main(): Promise<void> {
 
   try {
     const url = `${webhookUrl}?hub.mode=subscribe&hub.verify_token=${encodeURIComponent(
-      config.whatsappVerifyToken!,
+      config.whatsappVerifyToken,
     )}&hub.challenge=${encodeURIComponent(CHALLENGE)}`;
     const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
     const body = (await response.text()).trim();

@@ -240,7 +240,7 @@ export class ChannelSendService {
       return adapter.sendInteractive(target, {
         kind: 'buttons',
         body: part.body,
-        options: [{ id: part.button.id, title: part.button.title, value: part.button.title }],
+        options: part.buttons.map(({ id, title }) => ({ id, title, value: title })),
         header: { kind: 'image', url: part.imageUrl },
       });
     }

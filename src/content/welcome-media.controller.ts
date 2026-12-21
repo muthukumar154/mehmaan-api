@@ -18,6 +18,7 @@ import { ContentRepository } from '../prisma/mongo/repositories/content.reposito
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
 import { AuditLogRepository } from '../prisma/mongo/repositories/ops.repository';
 import { welcomeOptions } from '../channels/welcome';
+import { industryOf } from '../hotels/industry';
 import { ContentService } from './content.service';
 import { checkUpload, safeFileName } from './files';
 import { FILE_STORAGE, type FileStorage } from './storage/file-storage';
@@ -43,7 +44,10 @@ export class WelcomeMediaController {
   @Get()
   @RequirePermission('hotel:read')
   async current(@CurrentHotel() hotel: Hotel) {
-    const options = welcomeOptions(await this.content.welcomeCategories(hotel.id));
+    const options = welcomeOptions(
+      await this.content.welcomeCategories(hotel.id),
+      industryOf(hotel),
+    );
     return {
       media: this.view(hotel.persona.welcomeMedia ?? null),
       // The welcome's buttons, for the settings preview.

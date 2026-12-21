@@ -29,6 +29,7 @@ import {
 } from '../../../src/prisma/mongo/repositories/outbox.repository';
 import { HotelSecretService } from '../../../src/hotels/hotel-secret.service';
 import { HotelSecretRepository } from '../../../src/prisma/mongo/repositories/hotel-secret.repository';
+import { MetaAppService } from '../../../src/hotels/meta-app.service';
 import { InstagramTokenExpiryService } from '../../../src/instagram/token-expiry.service';
 import { WindowClosedError } from '../../../src/jobs/errors';
 import { mongoClient } from '../../../src/prisma/mongo.client';
@@ -413,7 +414,12 @@ export const instagramFlowCase = {
       const onlyEvalHotel = {
         listInstagram: () => Promise.resolve([{ hotelId: hotel.id }]),
       } as unknown as HotelSecretRepository;
-      const expiry = new InstagramTokenExpiryService(config, realSecrets, onlyEvalHotel);
+      const expiry = new InstagramTokenExpiryService(
+        config,
+        realSecrets,
+        onlyEvalHotel,
+        new MetaAppService(new HotelSecretRepository(), config),
+      );
       const soon = new Date(Date.now() + 3 * 24 * 60 * 60 * 1_000);
       const seen: string[] = [];
       const expiring = await expiry.checkAll((token) => {

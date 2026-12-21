@@ -1,4 +1,5 @@
 import type { Hotel } from '../generated/prisma-mongo';
+import { industryOf, type Industry } from '../hotels/industry';
 import type { InteractiveOption } from './channel.types';
 import type { ContentPayload } from './rich';
 
@@ -33,8 +34,14 @@ export const MAX_WELCOME_CATEGORIES = 9;
 /**
  * Book a room, then one button per catalogue category. A tap sends the full
  * category name, which the catalogue answers with that category's cards.
+ * Only a hotel takes room bookings or answers from the hotel catalogue, so any
+ * other business has no buttons here.
  */
-export function welcomeOptions(categories: string[]): WelcomeOption[] {
+export function welcomeOptions(
+  categories: string[],
+  industry: Industry = 'hotel',
+): WelcomeOption[] {
+  if (industry !== 'hotel') return [];
   const seen = new Set([BOOK_A_ROOM.title.toLowerCase()]);
   const options = [BOOK_A_ROOM];
   for (const raw of categories) {
@@ -55,6 +62,11 @@ function clipTitle(name: string): string {
   return `${(space > TITLE_CHARS * 0.6 ? cut.slice(0, space) : cut).trim()}…`;
 }
 
+const OPENER: Record<Industry, string> = {
+  hotel: 'How can I help with your stay?',
+  retail: 'What are you looking for today?',
+};
+
 export type MediaUrl = (fileId: string, name: string) => string;
 
 export function welcomeMessage(
@@ -64,12 +76,13 @@ export function welcomeMessage(
 ): WelcomeMessage | null {
   const persona = hotel.persona;
   if (persona.welcomeEnabled !== true) return null;
+  const industry = industryOf(hotel);
   // Doubled spaces from the settings box ("Welcome  to") are collapsed; line breaks stay.
   const text =
     persona.greeting?.replace(/[ \t]{2,}/g, ' ').trim() ||
-    `Hi! I'm ${persona.agentName}, the virtual assistant for ${hotel.name}. How can I help with your stay?`;
+    `Hi! I'm ${persona.agentName}, the virtual assistant for ${hotel.name}. ${OPENER[industry]}`;
 
-  const options = welcomeOptions(categories);
+  const options = welcomeOptions(categories, industry);
   const media = persona.welcomeMedia;
   if (!media || !mediaUrl) return { text, payload: { intent: 'welcome', options } };
   const url = mediaUrl(media.fileId, media.name);

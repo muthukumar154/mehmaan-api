@@ -13,6 +13,8 @@ import {
 } from '../knowledge/answer-cache.service';
 import { ModelService, type CompletionResult } from '../llm/model.service';
 import { completeStructured } from '../llm/structured';
+import { industryOf } from '../hotels/industry';
+import { RetailTurnService } from '../retail/retail-turn.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { buildReplyPrompt, type PromptTurn } from '../agent/prompt';
@@ -73,6 +75,8 @@ export interface TurnInput {
   supportsInteractive?: boolean;
   /** Stay details from a submitted booking form; these win over the model. */
   bookingForm?: BookingFormData | null;
+  /** Shops: the customer sent a photo, post or voice message, maybe with a caption. */
+  attachment?: boolean;
 }
 
 export interface RetrievedContext {
@@ -132,6 +136,7 @@ export class ConversationTurnService {
     @Optional() private readonly bookingLinks?: BookingLinkService,
     @Optional() private readonly answerCache?: AnswerCacheService,
     @Optional() private readonly judge?: ReplyJudgeService,
+    @Optional() private readonly retail?: RetailTurnService,
   ) {}
 
   /**
@@ -189,8 +194,18 @@ export class ConversationTurnService {
         tags: [conversation.channel, hotel.slug],
         names: [conversation.contact?.name, conversation.contact?.username],
       },
-      (trace) => this.runTurn(input, trace),
+      (trace) => this.runFor(input, trace),
     );
+  }
+
+  /**
+   * One flow per industry. Everything in `runTurn` is the hotel product, so a
+   * shop must never fall through to it: a missing retail flow is an error.
+   */
+  private runFor(input: TurnInput, trace: Observation): Promise<TurnResult> {
+    if (industryOf(input.hotel) === 'hotel') return this.runTurn(input, trace);
+    if (!this.retail) throw new ServiceUnavailableException('The assistant is not available.');
+    return this.retail.run(input);
   }
 
   private async runTurn(input: TurnInput, trace: Observation): Promise<TurnResult> {

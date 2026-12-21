@@ -16,6 +16,7 @@ import { CurrentActor } from '../auth/current-user.decorator';
 import { RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { HOTEL_DEFAULTS } from '../hotels/hotel-defaults';
+import { INDUSTRIES } from '../hotels/industry';
 import { toPublicHotel } from '../hotels/hotels.controller';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
@@ -36,6 +37,8 @@ const createHotelSchema = z.object({
     .trim()
     .toLowerCase()
     .regex(/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/, 'Use 3–50 lowercase letters, digits or dashes.'),
+  /** Fixed at creation: changing it later would strand bookings or orders. */
+  industry: z.enum(INDUSTRIES).default('hotel'),
   timezone: z.string().trim().min(3).max(64).default('Asia/Kolkata'),
   city: z.string().trim().max(100).optional(),
   owner: z.object({
@@ -131,6 +134,7 @@ export class AdminController {
       organizationId: organization.id,
       slug: input.slug,
       name: input.name,
+      industry: input.industry,
       timezone: input.timezone,
       ...HOTEL_DEFAULTS,
       address: { ...HOTEL_DEFAULTS.address, city: input.city || null },
@@ -147,7 +151,7 @@ export class AdminController {
       action: 'hotel.create',
       targetType: 'hotel',
       targetId: hotel.id,
-      metadata: { ownerEmail: owner.email, createdAccount },
+      metadata: { ownerEmail: owner.email, createdAccount, industry: input.industry },
     });
 
     return { hotel: toPublicHotel(hotel), createdAccount };

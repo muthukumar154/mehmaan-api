@@ -29,6 +29,8 @@ export class HotelSecretRepository {
       djuboApiKey?: string | null;
       djuboHotelId?: string | null;
       djuboTaHotelId?: string | null;
+      metaAppId?: string | null;
+      metaAppSecret?: string | null;
     },
   ): Promise<HotelSecret> {
     return this.client.hotelSecret.upsert({

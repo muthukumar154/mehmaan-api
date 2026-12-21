@@ -37,6 +37,7 @@ import { webhookRedeliveryCase } from './cases/webhook-redelivery';
 import { metaConnectCase } from './cases/meta-connect';
 import { djuboCase } from './cases/djubo';
 import { bookingButtonsCase } from './cases/booking-buttons';
+import { shopProductsCase } from './cases/shop-products';
 
 interface EvalCase {
   name: string;
@@ -80,6 +81,7 @@ const CASES: EvalCase[] = [
   metaConnectCase,
   djuboCase,
   bookingButtonsCase,
+  shopProductsCase,
   workspaceCase,
   platformConfigCase,
 ];

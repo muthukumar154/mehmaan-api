@@ -1,4 +1,5 @@
 import type { ConfigService } from '../config/config.service';
+import type { MetaAppCredentials } from '../hotels/meta-app.service';
 
 /** What Meta reports about an Instagram (Unified Login) access token. */
 export interface InstagramTokenInfo {
@@ -29,18 +30,15 @@ interface DebugTokenResponse {
  */
 export async function inspectInstagramToken(
   config: ConfigService,
+  app: MetaAppCredentials | null,
   token: string,
 ): Promise<InstagramTokenInfo> {
-  const appId = config.metaAppId;
-  const appSecret = config.metaAppSecret;
-  if (!appId || !appSecret) {
-    throw new Error('Set META_APP_ID and META_APP_SECRET (or the WHATSAPP_ equivalents).');
-  }
+  if (!app) throw new Error('No Meta app is set for this business.');
 
   const url = new URL(`${config.instagramGraphBase}/${config.instagramApiVersion}/debug_token`);
   url.searchParams.set('input_token', token);
   const response = await fetch(url, {
-    headers: { authorization: `Bearer ${appId}|${appSecret}` },
+    headers: { authorization: `Bearer ${app.id}|${app.secret}` },
     signal: AbortSignal.timeout(15_000),
   });
   const payload = (await response.json().catch(() => ({}))) as DebugTokenResponse;
