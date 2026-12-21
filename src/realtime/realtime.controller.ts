@@ -1,5 +1,5 @@
 import { Controller, type MessageEvent, Sse } from '@nestjs/common';
-import { interval, map, merge, Observable } from 'rxjs';
+import { interval, map, merge, Observable, takeUntil } from 'rxjs';
 import type { Hotel } from '../generated/prisma-mongo';
 import { CurrentHotel } from '../auth/current-user.decorator';
 import { HotelScoped, RequirePermission } from '../auth/decorators';
@@ -33,6 +33,7 @@ export class RealtimeController {
     const heartbeat = interval(HEARTBEAT_MS).pipe(
       map((): MessageEvent => ({ type: 'ping', data: { at: new Date().toISOString() } })),
     );
-    return merge(events, heartbeat);
+    // An open inbox would otherwise keep a stopping server waiting forever.
+    return merge(events, heartbeat).pipe(takeUntil(this.realtime.stopped));
   }
 }
