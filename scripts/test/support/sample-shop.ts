@@ -14,6 +14,8 @@ export async function sampleShop(fakes: Omit<ShopFakes, 'products'> = {}) {
     shop,
     productInput({
       offerPrice: 129_900,
+      description: 'Georgette anarkali with mirror work.',
+      attributes: { occasion: 'Festive' },
       photoFileIds: [PHOTO],
       variants: [
         { colour: 'Navy Blue', size: 'M' },
@@ -32,7 +34,7 @@ export async function sampleShop(fakes: Omit<ShopFakes, 'products'> = {}) {
       type: 'saree',
       name: 'Peacock Silk Saree',
       price: 450_000,
-      attributes: { fabric: 'Silk', blouse: 'Included, unstitched' },
+      attributes: { fabric: 'Silk', blouse: 'Included, unstitched', occasion: 'Wedding' },
       variants: [{ colour: '', size: 'Free size' }],
     }),
   );

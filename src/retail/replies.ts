@@ -44,6 +44,21 @@ const TEXT = {
         : 'Here is what we have in stock:',
     noMatch: () => 'Sorry, nothing in stock is exactly like that. You may like these:',
     unsure: (what: string) => `I'm not sure about ${what}. These are in stock:`,
+    noKind: (what: string) => `Sorry, we don't have ${what} right now.`,
+    kindSoldOut: (what: string) => `Sorry, our ${what} are all sold out right now.`,
+    noneFor: (what: string | null, who: string) =>
+      what
+        ? `Sorry, we have no ${what} for ${who} right now.`
+        : `Sorry, we have nothing for ${who} right now.`,
+    noneInSize: (what: string | null, size: string) =>
+      what ? `Sorry, no ${what} in ${size} right now.` : `Sorry, nothing in ${size} right now.`,
+    sizesInStock: (sizes: string) => `Sizes in stock: ${sizes}.`,
+    noneUnder: (what: string | null, budget: string) =>
+      what
+        ? `Sorry, no ${what} under ${budget} right now.`
+        : `Sorry, nothing under ${budget} right now.`,
+    startsAt: (what: string | null, from: string) =>
+      what ? `Our ${what} start at ${from}.` : `Our prices start at ${from}.`,
     unknownCode: (code: string) =>
       `Sorry, I can't find the code ${code}. Please check it, or tell me what you are looking for.`,
     otherPhoto: () => 'The photo may show another colour.',
@@ -86,6 +101,25 @@ const TEXT = {
         : 'Yeh sab stock mein hain:',
     noMatch: () => 'Sorry ji, bilkul waisa abhi stock mein nahi hai. Yeh dekhiye:',
     unsure: (what: string) => `${what} ka pakka nahi pata. Yeh stock mein hain:`,
+    noKind: (what: string) => `Sorry ji, abhi ${what} nahi hain.`,
+    kindSoldOut: (what: string) => `Sorry ji, abhi saare ${what} sold out hain.`,
+    noneFor: (what: string | null, who: string) =>
+      what
+        ? `Sorry ji, abhi ${who} ke liye ${what} nahi hain.`
+        : `Sorry ji, abhi ${who} ke liye kuch nahi hai.`,
+    noneInSize: (what: string | null, size: string) =>
+      what
+        ? `Sorry ji, abhi ${size} mein ${what} nahi hain.`
+        : `Sorry ji, abhi ${size} mein kuch nahi hai.`,
+    sizesInStock: (sizes: string) => `Stock mein sizes: ${sizes}.`,
+    noneUnder: (what: string | null, budget: string) =>
+      what
+        ? `Sorry ji, abhi ${budget} se kam mein ${what} nahi hain.`
+        : `Sorry ji, abhi ${budget} se kam mein kuch nahi hai.`,
+    startsAt: (what: string | null, from: string) =>
+      what
+        ? `Hamare ${what} ${from} se shuru hote hain.`
+        : `Hamare products ${from} se shuru hote hain.`,
     unknownCode: (code: string) =>
       `Sorry ji, ${code} code nahi mila. Ek baar check kijiye, ya bataiye kya dekhna hai.`,
     otherPhoto: () => 'Photo doosre colour ki ho sakti hai.',
@@ -128,6 +162,21 @@ const TEXT = {
         : 'Idhellam stock la iruku:',
     noMatch: () => 'Sorry, adhe maadhiri ippo stock la illa. Idhu paarunga:',
     unsure: (what: string) => `${what} iruka nu theriyala. Idhellam stock la iruku:`,
+    noKind: (what: string) => `Sorry, ippo ${what} illa.`,
+    kindSoldOut: (what: string) => `Sorry, ippo ella ${what} um sold out aagiduchu.`,
+    noneFor: (what: string | null, who: string) =>
+      what ? `Sorry, ippo ${who} ku ${what} illa.` : `Sorry, ippo ${who} ku edhum illa.`,
+    noneInSize: (what: string | null, size: string) =>
+      what ? `Sorry, ippo ${size} la ${what} illa.` : `Sorry, ippo ${size} la edhum illa.`,
+    sizesInStock: (sizes: string) => `Stock la irukura sizes: ${sizes}.`,
+    noneUnder: (what: string | null, budget: string) =>
+      what
+        ? `Sorry, ippo ${budget} kulla ${what} illa.`
+        : `Sorry, ippo ${budget} kulla edhum illa.`,
+    startsAt: (what: string | null, from: string) =>
+      what
+        ? `Engaloda ${what} ${from} la irundhu start aagudhu.`
+        : `Engaloda products ${from} la irundhu start aagudhu.`,
     unknownCode: (code: string) =>
       `Sorry, ${code} code kidaikala. Konjam check pannunga, illa enna venum nu sollunga.`,
     otherPhoto: () => 'Photo vera colour la irukalam.',

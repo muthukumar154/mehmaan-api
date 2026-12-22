@@ -24,6 +24,7 @@ import { ReservationRepository } from './reservation.repository';
 import { AiUsageRepository } from './ai-usage.repository';
 import { ProductRepository } from './product.repository';
 import { InstagramPostRepository } from './instagram-post.repository';
+import { ProductVectorRepository } from './product-vector.repository';
 
 const REPOSITORIES = [
   HotelRepository,
@@ -49,6 +50,7 @@ const REPOSITORIES = [
   ProductRepository,
   AiUsageRepository,
   InstagramPostRepository,
+  ProductVectorRepository,
 ];
 
 /**

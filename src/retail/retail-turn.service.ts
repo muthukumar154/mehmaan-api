@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { ReplyDecision } from '../agent/reply.schema';
@@ -12,7 +12,8 @@ import { observe } from '../observability/tracing';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { InstagramPostRepository } from '../prisma/mongo/repositories/instagram-post.repository';
-import { browse, unknownCode, type Found } from './browse';
+import { browse, unknownCode, type Found, type Missing } from './browse';
+import { ProductSearchService } from './product-search';
 import { replyLanguage, type Lang } from './language';
 import { matchProducts } from './product-match';
 import { productChoiceId } from './product-choice';
@@ -32,6 +33,7 @@ import {
   sizeAdvice,
   sizesLine,
   stockLine,
+  rupees,
   title,
   wanted,
 } from './replies';
@@ -77,6 +79,25 @@ interface Answer {
   modelMs?: number;
 }
 
+/** Nothing fits a rule that is never relaxed: say so, with one true fact. */
+function nothingLine(missing: Missing, lang: Lang): string {
+  const t = say(lang);
+  switch (missing.rule) {
+    case 'type':
+      return missing.soldOut ? t.kindSoldOut(missing.what) : t.noKind(missing.what);
+    case 'wearer':
+      return t.noneFor(missing.what, missing.wearer.toLowerCase());
+    case 'size': {
+      const first = missing.soldOut
+        ? t.soldOutIn(title(missing.soldOut), wanted(missing))
+        : t.noneInSize(missing.what, missing.size);
+      return missing.sizes.length ? `${first} ${t.sizesInStock(missing.sizes.join(', '))}` : first;
+    }
+    case 'budget':
+      return `${t.noneUnder(missing.what, rupees(missing.budget * 100))} ${t.startsAt(missing.what, rupees(missing.from))}`;
+  }
+}
+
 /**
  * One turn for a shop. The order of the checks in `decide` is the product
  * behaviour: people first, then the shop's product data, then its written
@@ -94,6 +115,8 @@ export class RetailTurnService {
     private readonly retrieval: RetrievalService,
     private readonly models: ModelService,
     private readonly posts: InstagramPostRepository,
+    /** Ranks by meaning; without it, words alone rank. */
+    @Optional() private readonly search?: ProductSearchService,
   ) {}
 
   async run(input: TurnInput): Promise<TurnResult> {
@@ -248,7 +271,7 @@ export class RetailTurnService {
       };
     }
     if (!match.products.length && !shared && !asked.policy && !input.attachment) {
-      const found = browse(input.text, catalogue, carried, memory.search);
+      const found = await this.browse(shop.id, input.text, catalogue, carried, memory.search);
       if (found) return this.found(shop, found, lang);
     }
 
@@ -301,10 +324,37 @@ export class RetailTurnService {
     return named ? { ...answer, memory: aboutProduct(named) } : answer;
   }
 
+  /** By words, and again with meaning when the words leave room for it. */
+  private async browse(
+    shopId: string,
+    text: string,
+    catalogue: CatalogueProduct[],
+    current: CatalogueProduct | null,
+    search: string | null,
+  ): Promise<Found | null> {
+    const found = browse(text, catalogue, current, search);
+    if (!this.search || !found?.open || found.items.length < 2) return found;
+    // A narrowed search is about all it was found with.
+    const query = found.search.split('\n').join('. ');
+    const meaning = await this.search.meaning(shopId, query, catalogue);
+    return meaning ? (browse(text, catalogue, current, search, meaning) ?? found) : found;
+  }
+
   /** Products that fit a description; a single one is shown in full. */
   private async found(shop: Hotel, found: Found, lang: Lang): Promise<Answer> {
     const t = say(lang);
-    const { items, exact, soldOut, unsure, colour, size, search } = found;
+    const { items, exact, soldOut, unsure, colour, size, search, missing } = found;
+    if (missing) {
+      return {
+        reply: nothingLine(missing, lang),
+        intent: 'other',
+        // Narrowing on from a budget or size that had nothing is still this search.
+        memory:
+          missing.rule === 'budget' || missing.rule === 'size'
+            ? { productId: null, productAt: null, search, searchAt: new Date() }
+            : { productId: null, productAt: null },
+      };
+    }
     if (exact && items.length === 1) {
       const [product] = items;
       const answer = colour || size ? stockLine(product, { colour, size }, lang) : '';

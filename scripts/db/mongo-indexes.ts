@@ -114,6 +114,11 @@ const RAW_INDEXES: RawIndex[] = [
     key: { hotelId: 1 },
   },
   {
+    collection: 'product_vectors',
+    name: 'product_vectors_hotelId_idx',
+    key: { hotelId: 1 },
+  },
+  {
     collection: 'size_charts',
     name: 'size_charts_hotelId_type_key',
     key: { hotelId: 1, type: 1 },

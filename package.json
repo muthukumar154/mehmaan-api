@@ -22,6 +22,7 @@
     "kb:apply-schema": "ts-node -r tsconfig-paths/register scripts/db/apply-kb-schema.ts",
     "kb:ping": "ts-node -r tsconfig-paths/register scripts/db/kb-ping.ts",
     "kb:reindex": "ts-node -r tsconfig-paths/register scripts/kb/reindex.ts",
+    "products:search-sync": "ts-node -T -r tsconfig-paths/register scripts/products/search-sync.ts",
     "seed:pilot": "ts-node -r tsconfig-paths/register scripts/seed/pilot-hotel.ts",
     "seed:pilot-kb": "ts-node -r tsconfig-paths/register scripts/seed/pilot-kb.ts",
     "admin:promote": "ts-node -r tsconfig-paths/register scripts/admin/promote.ts",

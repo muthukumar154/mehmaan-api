@@ -48,9 +48,14 @@ for (const { say, after = [], expect, has = [], not = [] } of SHOP_MESSAGES) {
 
     for (const pattern of has) assert.match(text, pattern);
     for (const pattern of not) assert.doesNotMatch(text, pattern);
-    // Price safety: only prices the shop saved.
+    // Price safety: only prices the shop saved, or the customer's own budget.
+    const theirs = (say.match(/\d[\d,]*/g) ?? []).map((amount) => amount.replace(/,/g, ''));
     for (const amount of text.match(/₹[\d,.]*\d/g) ?? []) {
-      assert.ok(['₹1,450', '₹1,299', '₹4,500'].includes(amount), `${amount} is a saved price`);
+      assert.ok(
+        ['₹1,450', '₹1,299', '₹4,500'].includes(amount) ||
+          theirs.includes(amount.replace(/[₹,]/g, '')),
+        `${amount} is a saved price`,
+      );
     }
   });
 }
@@ -499,7 +504,8 @@ void test('the newest colour, size and budget replace the earlier ones', async (
 
 void test('what is not a wish about the list is not taken for one', async () => {
   const { flow, says } = await kurtiShop();
-  assert.match(await says('under 1000'), /check/, 'no list yet');
+  // Before any list, a budget is a search of the whole shop.
+  assert.equal(codesIn(await says('under 1000')), 'KUR-103 KUR-104 KUR-106');
   await says('Show me kurtis');
   assert.match(await says('price?'), ASKS);
   // Still the same list after that.

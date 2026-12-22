@@ -5,6 +5,8 @@ import { LlmModule } from '../../llm/llm.module';
 import { CloudInstagramMedia, INSTAGRAM_MEDIA } from '../instagram/instagram-media';
 import { InstagramImportController } from '../instagram/instagram-import.controller';
 import { InstagramPostImportService } from '../instagram/post-import.service';
+import { ProductSearchService } from '../product-search';
+import { ProductSearchQueue } from '../product-search-queue';
 import { ProductImportService } from './import.service';
 import { PhotoDetailsService } from './photo-details.service';
 import { ProductsController } from './products.controller';
@@ -21,11 +23,13 @@ import { ProductsService } from './products.service';
   controllers: [InstagramImportController, ProductsController],
   providers: [
     ProductsService,
+    ProductSearchQueue,
+    ProductSearchService,
     PhotoDetailsService,
     ProductImportService,
     InstagramPostImportService,
     { provide: INSTAGRAM_MEDIA, useClass: CloudInstagramMedia },
   ],
-  exports: [ProductsService],
+  exports: [ProductsService, ProductSearchService],
 })
 export class ProductsModule {}

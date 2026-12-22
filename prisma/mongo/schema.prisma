@@ -1029,3 +1029,19 @@ model AiUsage {
 
   @@map("ai_usage")
 }
+
+/// A product's text as a vector, for search by meaning. Its own collection so
+/// reading products stays light. `id` is the product's id.
+model ProductVector {
+  id        String   @id @map("_id")
+  hotelId   String
+  /// The embedding model; a vector from another model is never compared.
+  model     String
+  /// Of the text that was embedded: a product whose text changed is embedded again.
+  textHash  String
+  vector    Float[]
+  updatedAt DateTime @updatedAt
+
+  @@index([hotelId])
+  @@map("product_vectors")
+}

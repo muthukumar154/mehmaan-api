@@ -27,6 +27,7 @@ import { FILE_STORAGE, type FileStorage } from '../../content/storage/file-stora
 import { ContentRepository } from '../../prisma/mongo/repositories/content.repository';
 import { AuditLogRepository } from '../../prisma/mongo/repositories/ops.repository';
 import { IMPORT_COLUMNS, IMPORT_LIMITS } from './import';
+import { ProductSearchService } from '../product-search';
 import { ProductImportService } from './import.service';
 import { MAX_PHOTOS } from './photo-details';
 import { PhotoDetailsService } from './photo-details.service';
@@ -220,6 +221,7 @@ export class ProductsController {
     private readonly products: ProductsService,
     private readonly photoDetails: PhotoDetailsService,
     private readonly imports: ProductImportService,
+    private readonly search: ProductSearchService,
     private readonly files: ContentRepository,
     private readonly audit: AuditLogRepository,
     private readonly config: ConfigService,
@@ -357,6 +359,14 @@ export class ProductsController {
   @RequirePermission('product:manage')
   codes(@CurrentHotel() shop: Hotel) {
     return this.products.codes(shop);
+  }
+
+  /** How many products customers can find by meaning; the rest are being updated. */
+  @Get('search-status')
+  @Header('Cache-Control', 'no-store')
+  @RequirePermission('product:read')
+  searchStatus(@CurrentHotel() shop: Hotel) {
+    return this.search.status(shop.id);
   }
 
   /** What importing these rows would do. Saves nothing. */

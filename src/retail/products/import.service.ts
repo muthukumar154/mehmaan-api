@@ -1,10 +1,11 @@
-import { HttpException, Injectable } from '@nestjs/common';
+import { HttpException, Injectable, Optional } from '@nestjs/common';
 import type { Hotel } from '../../generated/prisma-mongo';
 import {
   ProductRepository,
   type ProductData,
   type VariantData,
 } from '../../prisma/mongo/repositories/product.repository';
+import { ProductSearchQueue } from '../product-search-queue';
 import { planImport, type ImportPlan, type ImportProduct, type ImportRow } from './import';
 import { codeKeyOf, codeProblem } from './product-types';
 import {
@@ -35,6 +36,7 @@ export class ProductImportService {
   constructor(
     private readonly products: ProductsService,
     private readonly store: ProductRepository,
+    @Optional() private readonly search?: ProductSearchQueue,
   ) {}
 
   /** What an import would do. Saves nothing. */
@@ -125,6 +127,7 @@ export class ProductImportService {
         }),
       );
     }
+    if (fresh.length) await this.search?.changed(shop.id);
     return input.items.map((item) => results.get(item) as ImportResult);
   }
 

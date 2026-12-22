@@ -38,6 +38,7 @@ import { metaConnectCase } from './cases/meta-connect';
 import { djuboCase } from './cases/djubo';
 import { bookingButtonsCase } from './cases/booking-buttons';
 import { shopProductsCase } from './cases/shop-products';
+import { shopSearchCase } from './cases/shop-search';
 
 interface EvalCase {
   name: string;
@@ -82,6 +83,7 @@ const CASES: EvalCase[] = [
   djuboCase,
   bookingButtonsCase,
   shopProductsCase,
+  shopSearchCase,
   workspaceCase,
   platformConfigCase,
 ];

@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type {
@@ -15,6 +16,7 @@ import type {
 } from '../../generated/prisma-mongo';
 import { ConfigService } from '../../config/config.service';
 import { ContentRepository } from '../../prisma/mongo/repositories/content.repository';
+import { ProductSearchQueue } from '../product-search-queue';
 import {
   isDuplicate,
   ProductRepository,
@@ -98,6 +100,8 @@ export class ProductsService {
     private readonly products: ProductRepository,
     private readonly files: ContentRepository,
     private readonly config: ConfigService,
+    /** Keeps search by meaning up to date; tests leave it out. */
+    @Optional() private readonly search?: ProductSearchQueue,
   ) {}
 
   /** What the product form needs before anything is typed. */
@@ -189,6 +193,7 @@ export class ProductsService {
       throw error;
     }
     await this.files.markLinked(input.photoFileIds);
+    await this.search?.changed(shop.id);
     return this.get(shop, product.id);
   }
 
@@ -229,6 +234,7 @@ export class ProductsService {
     }
     if (cleaned) await this.saveVariants(shop.id, id, cleaned);
     if (patch.photoFileIds) await this.files.markLinked(patch.photoFileIds);
+    await this.search?.changed(shop.id);
     return this.get(shop, id);
   }
 
@@ -306,6 +312,7 @@ export class ProductsService {
   async delete(shop: Pick<Hotel, 'id'>, id: string) {
     const product = await this.require(shop.id, id);
     await this.products.delete(shop.id, id);
+    await this.search?.changed(shop.id);
     return { code: product.code, name: product.name };
   }
 
