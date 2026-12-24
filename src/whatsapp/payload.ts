@@ -65,6 +65,9 @@ export function parseWhatsappWebhook(payload: unknown): ParsedWebhook {
     result.wabaId ??= asString(entryRecord.id);
 
     for (const change of asArray(entryRecord.changes)) {
+      // Other subscribed events (alerts, templates, history…) are not chats.
+      const field = asString(asRecord(change)?.field);
+      if (field && field !== 'messages') continue;
       const value = asRecord(asRecord(change)?.value);
       if (!value) continue;
 
