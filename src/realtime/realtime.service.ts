@@ -11,7 +11,9 @@ export type RealtimeEventType =
   | 'message.updated'
   | 'conversation.updated'
   /** A booking request was made or decided; conversationId may be empty. */
-  | 'reservation.updated';
+  | 'reservation.updated'
+  /** A shop order was sent or decided; conversationId may be empty. */
+  | 'order.updated';
 
 export interface RealtimeEvent {
   type: RealtimeEventType;

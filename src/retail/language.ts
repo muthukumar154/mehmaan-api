@@ -5,13 +5,16 @@
  */
 export type Lang = 'en' | 'hinglish' | 'tanglish';
 
+export const isLang = (value: string): value is Lang =>
+  value === 'en' || value === 'hinglish' || value === 'tanglish';
+
 const WORDS: Record<Lang, ReadonlySet<string>> = {
   hinglish: new Set(
     (
       'hai hain kya kitna kitne kitni ka ki ke chahiye nahi nahin karo kijiye karna thoda kam bhaiya bhai didi ' +
       'wala wali wale mujhe muje batao bataiye kaunsa konsa kaun milega milegi kaise kab kahan bhejo dikhao aur haan ' +
       'ji abhi tak mera meri mere iska iski isme yeh ye woh wo lena hoga toh bhi aaj kal accha acha theek thik ' +
-      'namaste shukriya dhanyavaad sochke batati batata bahut mehnga sasta rang kapda'
+      'namaste shukriya dhanyavaad sochke batati batata bahut mehnga sasta rang kapda de dedo dijiye dena'
     ).split(' '),
   ),
   tanglish: new Set(

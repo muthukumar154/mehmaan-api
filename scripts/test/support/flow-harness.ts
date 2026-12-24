@@ -6,6 +6,7 @@
 import type { Conversation, Hotel } from '../../../src/generated/prisma-mongo';
 import type { ReplyDecision } from '../../../src/agent/reply.schema';
 import type { InboundTurn } from '../../../src/channels/channel.types';
+import type { OrdersService } from '../../../src/retail/orders/orders.service';
 import { ChannelInboundService } from '../../../src/channels/inbound.service';
 import { ConversationTurnService } from '../../../src/conversation/turn.service';
 import { HOTEL_DEFAULTS } from '../../../src/hotels/hotel-defaults';
@@ -51,6 +52,8 @@ export interface ShopFakes {
   shopModel?: () => unknown;
   /** Instagram post id → product id, for posts the shop linked. */
   posts?: Record<string, string>;
+  /** Takes orders in the chat; without it, wanting to order goes to the owner. */
+  orders?: OrdersService;
 }
 
 export function createFlow(
@@ -195,6 +198,8 @@ export function createFlow(
           return Promise.resolve(productId ? { mediaId, productId } : null);
         },
       } as never,
+      undefined,
+      shopFakes.orders,
     ),
   );
 

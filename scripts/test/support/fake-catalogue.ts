@@ -173,6 +173,26 @@ export function fakeCatalogue() {
       if (found) Object.assign(found, data);
       return Promise.resolve(Boolean(found));
     },
+    moveCount: (
+      hotelId: string,
+      productId: string,
+      at: { colour: string; size: string },
+      by: number,
+    ) => {
+      const found = variants.find(
+        (v) =>
+          v.hotelId === hotelId &&
+          v.productId === productId &&
+          v.colour === at.colour &&
+          v.size === at.size,
+      );
+      if (!found) return Promise.resolve(by > 0);
+      if (found.count === null) return Promise.resolve(by > 0 || found.inStock);
+      if (found.count + by < 0) return Promise.resolve(false);
+      found.count += by;
+      found.inStock = found.count > 0;
+      return Promise.resolve(true);
+    },
     deleteVariants: (_hotelId: string, _productId: string, ids: string[]) => {
       for (const id of ids)
         variants.splice(

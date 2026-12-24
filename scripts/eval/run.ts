@@ -39,6 +39,7 @@ import { djuboCase } from './cases/djubo';
 import { bookingButtonsCase } from './cases/booking-buttons';
 import { shopProductsCase } from './cases/shop-products';
 import { shopSearchCase } from './cases/shop-search';
+import { shopOrdersCase } from './cases/shop-orders';
 
 interface EvalCase {
   name: string;
@@ -84,6 +85,7 @@ const CASES: EvalCase[] = [
   bookingButtonsCase,
   shopProductsCase,
   shopSearchCase,
+  shopOrdersCase,
   workspaceCase,
   platformConfigCase,
 ];

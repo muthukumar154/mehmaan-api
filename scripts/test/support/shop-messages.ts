@@ -28,6 +28,25 @@ export const SHOP_MESSAGES: ShopMessage[] = [
   // ── No product named: ask once ──────────────────────────────────────
   { say: 'Price?', expect: 'ask', has: [/Which product/] },
   { say: 'price pls', expect: 'ask' },
+  // Real chat: an emoji alone is an acknowledgement, never a question for the owner.
+  { say: '👍', after: ANARKALI, expect: 'smalltalk' },
+  { say: '🙏🙏', expect: 'smalltalk' },
+  // Real chat: the price is said even when shop questions come with it.
+  { say: 'KUR-101 evlo? COD irukka?', expect: 'info', has: [/₹1,299/] },
+  // Real chat: an amount the customer wants to pay is bargaining.
+  { say: '1200 me de do na', after: ANARKALI, expect: 'fixed-price', has: [/fixed hai/] },
+  { say: 'can you do it for 1000?', after: ANARKALI, expect: 'fixed-price' },
+  { say: '1000 ku kudunga', after: ANARKALI, expect: 'fixed-price' },
+  {
+    say: '1200 me de do na',
+    after: [...ANARKALI, 'last price kya hai?'],
+    expect: 'handoff:bargaining',
+  },
+  // Real chat: after a wrong code and a few shop questions, opening hours went to the owner.
+  { say: 'shop kitne baje khulta hai?', expect: 'info' },
+  { say: 'kadai ethana mani ku thirakkum?', expect: 'info' },
+  // "Which product?" is about the next message only.
+  { say: 'Price?', after: ['KUR-999 price?', 'ok thanks'], expect: 'ask' },
   { say: 'How much is this?', expect: 'ask' },
   { say: 'Is this available?', expect: 'ask' },
   { say: 'Kitne ka hai?', expect: 'ask', has: [/Kaunsa product/] },

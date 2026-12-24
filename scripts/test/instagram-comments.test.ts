@@ -222,7 +222,7 @@ void test('comments: a question on a linked post is answered by DM, then in publ
   assert.equal(dm.to, 'c1');
   assert.match(dm.body, /Blue Anarkali \(KUR-501\)/);
   assert.match(dm.body, /1,299/);
-  assert.match(dm.body, /Reply here with your size/);
+  assert.match(dm.body, /Reply "order" to buy it/);
 
   // The comment and the DM start a chat about this product.
   assert.deepEqual(
@@ -250,7 +250,7 @@ void test('comments: a question on a linked post is answered by DM, then in publ
 void test('comments: the reply is in the language of the comment', async () => {
   const run = await setup();
   await run.comment('Kitne ka hai ji?');
-  assert.match(run.sends[0].body, /size yahin bhejiye/);
+  assert.match(run.sends[0].body, /"order" likhiye/);
   assert.equal(run.jobs[0].payload.text, 'Aapko DM kiya hai 😊');
 });
 

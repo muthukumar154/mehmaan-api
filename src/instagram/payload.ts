@@ -133,6 +133,11 @@ function parseEvent(accountId: string, event: Json): InstagramInbound | null {
   } else if (text) {
     kind = 'text';
     rawType = 'text';
+  } else if (firstType === 'template') {
+    // Customers cannot send templates: this is a card Instagram makes from
+    // something they just typed (a phone number, an address), and the text
+    // itself already came as its own message.
+    return null;
   } else if (firstType) {
     kind = 'media';
     rawType = firstType;

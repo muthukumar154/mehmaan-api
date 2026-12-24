@@ -172,7 +172,7 @@ void test('meaning never shows what a rule leaves out', async () => {
   assert.equal(textHash('a'), textHash('a'));
 });
 
-void test('the assistant gets the search, whatever order the app loads its files in', () => {
+void test('the assistant gets the search and orders, whatever order the app loads its files in', () => {
   // A circular import once left this undefined, and the search by meaning was
   // silently off. Loading the app first is the order that showed it.
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -181,6 +181,12 @@ void test('the assistant gets the search, whatever order the app loads its files
   const { RetailTurnService } = require('../../src/retail/retail-turn.service') as {
     RetailTurnService: object;
   };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { OrdersService } = require('../../src/retail/orders/orders.service') as {
+    OrdersService: object;
+  };
   const types = Reflect.getMetadata('design:paramtypes', RetailTurnService) as unknown[];
-  assert.equal(types.at(-1), ProductSearchService);
+  assert.equal(types.at(-2), ProductSearchService);
+  // The same holds for taking orders.
+  assert.equal(types.at(-1), OrdersService);
 });

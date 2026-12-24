@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { OrderRequestsModule } from '../retail/orders/order-requests.module';
 import { OrchestratorService } from '../agent/orchestrator/orchestrator.service';
 import { BookingModule } from '../booking/booking.module';
 import { ContentModule } from '../content/content.module';
@@ -16,7 +17,14 @@ import { ConversationTurnService } from './turn.service';
  * The orchestrator lives here too, so every channel gets the same routing.
  */
 @Module({
-  imports: [LlmModule, KnowledgeModule, BookingModule, ContentModule, ProductsModule],
+  imports: [
+    LlmModule,
+    KnowledgeModule,
+    BookingModule,
+    ContentModule,
+    ProductsModule,
+    OrderRequestsModule,
+  ],
   providers: [
     ConversationTurnService,
     RetailTurnService,

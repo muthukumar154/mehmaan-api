@@ -709,3 +709,19 @@ void test('a shared post of a hidden product: the owner is told to show it', asy
   assert.doesNotMatch(lastReply(flow).text, /₹|Anarkali/);
   assert.match(flow.attention[0], /hidden.*Show to customers/);
 });
+
+void test('a product question asked before the owner stepped in is not held against the customer', async () => {
+  const { flow } = await sampleShop();
+  await flow.send('price?');
+  await flow.send('how much?');
+  assert.deepEqual(flow.handoffs, ['retail_product_unclear']);
+  // The owner answers and turns the assistant back on.
+  Object.assign(flow.conversation, {
+    botPaused: false,
+    status: 'open',
+    handoff: { reason: 'retail_product_unclear', resumedAt: new Date(Date.now() + 1000) },
+  });
+  await flow.send('price?');
+  assert.match(lastReply(flow).text, ASKS);
+  assert.deepEqual(flow.handoffs, ['retail_product_unclear']);
+});

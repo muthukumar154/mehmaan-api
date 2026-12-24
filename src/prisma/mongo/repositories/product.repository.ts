@@ -177,6 +177,36 @@ export class ProductRepository {
     return count > 0;
   }
 
+  /**
+   * Takes pieces out of a counted variant (negative `by`) or puts them back.
+   * Taking never goes below 0: false when fewer are left. A variant whose
+   * pieces are not counted is left alone and counts as done.
+   */
+  async moveCount(
+    hotelId: string,
+    productId: string,
+    variant: { colour: string; size: string },
+    by: number,
+  ): Promise<boolean> {
+    const where = { hotelId, productId, colour: variant.colour, size: variant.size };
+    const found = await this.client.productVariant.findFirst({ where });
+    if (!found) return by > 0;
+    if (found.count === null) return by > 0 || found.inStock;
+    const { count } = await this.client.productVariant.updateMany({
+      where: { ...where, count: by < 0 ? { gte: -by } : { not: null } },
+      data: { count: { increment: by } },
+    });
+    if (!count) return false;
+    const after = await this.client.productVariant.findFirst({ where });
+    if (after && after.count !== null) {
+      await this.client.productVariant.updateMany({
+        where,
+        data: { inStock: after.count > 0 },
+      });
+    }
+    return true;
+  }
+
   async deleteVariants(hotelId: string, productId: string, ids: string[]): Promise<void> {
     if (!ids.length) return;
     await this.client.productVariant.deleteMany({
