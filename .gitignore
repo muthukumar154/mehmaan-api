@@ -13,3 +13,8 @@ coverage/
 # Only `pnpm qa:replay --langfuse` sends cases anywhere.
 scripts/qa/cases/
 scripts/qa/reports/
+
+# Photo model service: local virtualenv and caches.
+services/image-embed/.venv/
+**/__pycache__/
+.pytest_cache/

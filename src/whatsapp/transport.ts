@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { downloadPhoto, MAX_PHOTO_BYTES } from '../channels/media-download';
+import type { ImagePhoto } from '../llm/image-embeddings.service';
 import type { InteractiveHeader, OutboundInteractive } from '../channels/channel.types';
 import type { OutboundRich } from '../channels/rich';
 import { ConfigService } from '../config/config.service';
@@ -57,6 +59,8 @@ export interface WhatsAppTransport {
    * clears it when our reply lands or after ~25 seconds, whichever comes first.
    */
   showTyping(input: TypingIndicatorInput): Promise<void>;
+  /** A photo the guest sent (by its media id). Optional: without it photos are not read. */
+  downloadMedia?(input: { mediaId: string; token: string }): Promise<ImagePhoto | null>;
 }
 
 /** Injection token: the interface cannot be a Nest provider on its own. */
@@ -326,6 +330,23 @@ export class CloudApiTransport implements WhatsAppTransport {
     }
 
     return { providerMessageId: payload.messages?.[0]?.id ?? null };
+  }
+
+  async downloadMedia(input: { mediaId: string; token: string }): Promise<ImagePhoto | null> {
+    const headers = { authorization: `Bearer ${input.token}` };
+    const response = await fetch(
+      `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${encodeURIComponent(input.mediaId)}`,
+      { headers, signal: AbortSignal.timeout(8_000) },
+    );
+    if (!response.ok) return null;
+    const media = (await response.json().catch(() => ({}))) as {
+      url?: string;
+      mime_type?: string;
+      file_size?: number;
+    };
+    if (!media.url || !media.mime_type?.startsWith('image/')) return null;
+    if ((media.file_size ?? 0) > MAX_PHOTO_BYTES) return null;
+    return downloadPhoto(media.url, headers);
   }
 
   async showTyping(input: TypingIndicatorInput): Promise<void> {

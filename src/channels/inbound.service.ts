@@ -243,6 +243,23 @@ export class ChannelInboundService {
     );
   }
 
+  /** Downloads the customer's photo when asked; null when it cannot. Never throws. */
+  private photoReader(adapter: ChannelAdapter, hotel: Hotel, turn: AnswerTurn) {
+    if (turn.mediaType !== 'image' || !adapter.downloadMedia) return null;
+    return async () => {
+      try {
+        const target = await adapter.target(hotel, turn.userId);
+        return await adapter.downloadMedia!(target, {
+          mediaId: turn.mediaId ?? null,
+          url: turn.mediaUrl ?? null,
+        });
+      } catch (error) {
+        this.logger.warn(`Photo not downloaded: ${(error as Error).message}`);
+        return null;
+      }
+    };
+  }
+
   /** Another bot on the other side. A failed look-up must not cost a reply. */
   private async isAutomated(conversation: Conversation): Promise<boolean> {
     try {
@@ -443,6 +460,7 @@ export class ChannelInboundService {
         Boolean(adapter.interactive) && typeof adapter.sendInteractive === 'function',
       bookingForm,
       attachment,
+      photo: attachment ? this.photoReader(adapter, hotel, turn) : null,
       sharedPostId: turn.sharedPostId ?? null,
     });
 
@@ -690,9 +708,10 @@ export class ChannelInboundService {
 /** How far back a booking form's typing indicator looks for the guest's message. */
 const TYPING_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
-type AnswerTurn = Pick<InboundTurn, 'text' | 'channel' | 'userId' | 'sharedPostId'> & {
-  providerMessageId: string | null;
-};
+type AnswerTurn = Pick<InboundTurn, 'text' | 'channel' | 'userId' | 'sharedPostId'> &
+  Partial<Pick<InboundTurn, 'mediaType' | 'mediaId' | 'mediaUrl'>> & {
+    providerMessageId: string | null;
+  };
 
 /** False for a lone emoji or sticker-like reply, which asks nothing. */
 function hasWords(text: string | null): boolean {

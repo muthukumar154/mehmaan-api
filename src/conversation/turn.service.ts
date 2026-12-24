@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
+import type { ImagePhoto } from '../llm/image-embeddings.service';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { Conversation, ConversationContext, Hotel, Prisma } from '../generated/prisma-mongo';
@@ -77,6 +78,8 @@ export interface TurnInput {
   bookingForm?: BookingFormData | null;
   /** Shops: the customer sent a photo, post or voice message, maybe with a caption. */
   attachment?: boolean;
+  /** Shops: reads the photo the customer sent, only if the shop looks at it. */
+  photo?: (() => Promise<ImagePhoto | null>) | null;
   /** Shops on Instagram: the shop's post or reel the customer shared. */
   sharedPostId?: string | null;
 }
@@ -110,6 +113,8 @@ export interface TurnResult {
   content: ContentPayload | null;
   /** Server-made link button for this reply (the booking page), never model output. */
   link: { label: string; url: string } | null;
+  /** Shops: the owner was asked to look, the assistant stays on. */
+  ownerAttention?: boolean;
 }
 
 const KNOWLEDGE_CONFIDENCE_FLOOR = 0.5;
@@ -204,10 +209,25 @@ export class ConversationTurnService {
    * One flow per industry. Everything in `runTurn` is the hotel product, so a
    * shop must never fall through to it: a missing retail flow is an error.
    */
-  private runFor(input: TurnInput, trace: Observation): Promise<TurnResult> {
+  private async runFor(input: TurnInput, trace: Observation): Promise<TurnResult> {
     if (industryOf(input.hotel) === 'hotel') return this.runTurn(input, trace);
     if (!this.retail) throw new ServiceUnavailableException('The assistant is not available.');
-    return this.retail.run(input);
+    // A photo has no words: name it, so photo turns can be found in Langfuse.
+    if (input.photo && !input.text.trim()) trace.update({ input: '[photo]' });
+    const result = await this.retail.run(input);
+    trace.update({
+      output: result.reply,
+      metadata: {
+        answeredBy: result.model,
+        intent: result.intent,
+        handoffReason: result.needsHuman ? (result.decision?.handoffReason ?? null) : null,
+        ownerAttention: result.ownerAttention ?? false,
+        degraded: result.degraded,
+        outboundMessageId: result.outboundMessageId,
+        cards: result.content?.cards?.length ?? 0,
+      },
+    });
+    return result;
   }
 
   private async runTurn(input: TurnInput, trace: Observation): Promise<TurnResult> {

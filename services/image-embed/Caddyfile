@@ -1,0 +1,6 @@
+{$IMAGE_EMBED_DOMAIN} {
+	request_body {
+		max_size 140MB
+	}
+	reverse_proxy embed:8080
+}

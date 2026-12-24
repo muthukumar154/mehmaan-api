@@ -1,4 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
+import type { ImagePhoto } from '../llm/image-embeddings.service';
+import { ImageSearchService, PHOTO_THRESHOLDS, type PhotoMatch } from './image-search';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { ReplyDecision } from '../agent/reply.schema';
@@ -102,6 +104,28 @@ function nothingLine(missing: Missing, lang: Lang): string {
 }
 
 /**
+ * The message is a tap on a button of the assistant's last reply (a card
+ * button or a quick reply): it carries that button's words, not the
+ * customer's language. Pure.
+ */
+export function isButtonTap(payload: unknown, text: string): boolean {
+  const said = text.trim().toLowerCase();
+  if (!said) return false;
+  const labels: string[] = [];
+  const walk = (value: unknown, depth: number) => {
+    if (depth > 6 || !value || typeof value !== 'object') return;
+    if (Array.isArray(value)) return value.forEach((item) => walk(item, depth + 1));
+    const record = value as Record<string, unknown>;
+    for (const key of ['title', 'value', 'payload']) {
+      if (typeof record[key] === 'string') labels.push(record[key]);
+    }
+    for (const key of ['options', 'content', 'cards', 'buttons', 'items'])
+      walk(record[key], depth + 1);
+  };
+  walk(payload, 0);
+  return labels.some((label) => label.trim().toLowerCase() === said);
+}
+/**
  * One turn for a shop. The order of the checks in `decide` is the product
  * behaviour: people first, then the shop's product data, then its written
  * information. Only the last one uses a model, and it never gets to state a
@@ -122,6 +146,8 @@ export class RetailTurnService {
     @Optional() private readonly search?: ProductSearchService,
     /** Takes orders in the chat; without it, wanting to order goes to the owner. */
     @Optional() private readonly orders?: OrdersService,
+    /** Finds a customer's photo among the products; without it, photos are not read. */
+    @Optional() private readonly images?: ImageSearchService,
   ) {}
 
   async run(input: TurnInput): Promise<TurnResult> {
@@ -135,12 +161,14 @@ export class RetailTurnService {
     // last question: a name, phone, address or PIN says nothing about it
     // ("Anna Nagar" is a place, not Tamil), and neither does a tap.
     const step = conversation.retail?.cart?.step ?? null;
-    const before = step
-      ? (history.findLast((turn) => turn.role === 'agent')?.payload as { language?: string } | null)
-          ?.language
-      : undefined;
+    const lastReply = history.findLast((turn) => turn.role === 'agent')?.payload;
+    const tapped = isButtonTap(lastReply, input.text);
+    const before =
+      step || tapped ? (lastReply as { language?: string } | null)?.language : undefined;
     const keep =
-      before && isLang(before) && (DETAIL_STEPS.has(step ?? '') || !languageOf(input.text))
+      before &&
+      isLang(before) &&
+      (tapped || DETAIL_STEPS.has(step ?? '') || !languageOf(input.text))
         ? before
         : null;
     const lang =
@@ -235,6 +263,7 @@ export class RetailTurnService {
       inquiryId: null,
       content,
       link: null,
+      ownerAttention: answer.ownerAttention === true,
       timings: {
         retrievalMs: 0,
         modelMs: answer.modelMs ?? 0,
@@ -258,7 +287,15 @@ export class RetailTurnService {
     // A shared post of the shop's names its product, as a code would.
     const link = input.sharedPostId ? await this.posts.find(shop.id, input.sharedPostId) : null;
     const shared = link ? catalogue.find((item) => item.id === link.productId) : undefined;
-    const named = match.products.length === 1 ? match.products[0] : (shared ?? null);
+    // A photo is read only when the words name no product.
+    const seen =
+      input.photo && !match.products.length && !shared && this.images?.enabled
+        ? await this.readPhoto(shop.id, input.photo)
+        : null;
+    const named =
+      match.products.length === 1
+        ? match.products[0]
+        : (shared ?? (seen?.kind === 'sure' ? seen.product : null));
     const unknownPost = Boolean(input.sharedPostId) && !shared;
     const wrongCode = match.products.length ? null : unknownCode(input.text, catalogue);
     // A photo, a post or another code is not the product discussed before.
@@ -307,6 +344,26 @@ export class RetailTurnService {
     if (asked.greeting) return { reply: t.welcome(shop.name), intent: 'smalltalk' };
     if (asked.closing && !input.attachment && !shared)
       return { reply: t.closing(), intent: 'smalltalk' };
+
+    // A photo like several products, or like none of them.
+    if (seen?.kind === 'similar') {
+      const answer = await this.list(
+        shop,
+        say(lang).photoSimilar(),
+        seen.items.map((item) => item.product),
+        lang,
+      );
+      return { ...answer, memory: { ...NO_SEARCH, productId: null, productAt: null } };
+    }
+    if (seen?.kind === 'none' && !asked.policy) {
+      return {
+        reply: t.photoNotFound(shop.name),
+        intent: 'other',
+        ownerAttention: true,
+        attentionNote: 'Sent a photo that looks like none of the products.',
+        memory: { productId: null, productAt: null },
+      };
+    }
 
     // 3. A code the shop does not have, or products described in words.
     if (wrongCode && !asked.policy) {
@@ -368,10 +425,11 @@ export class RetailTurnService {
     // 6. The shop's own information.
     const info = await this.fromShopInfo(input, product, history, lang, asked.shopQuestion);
     // "SAR-112 evlo? COD irukka?": the price is product data, so it is said
-    // here; the model, which never states prices, answers the rest.
+    // here; the model, which never states prices, answers the rest. The same
+    // for the product being discussed ("idhu evlo?" after its card or photo).
     const answer =
-      named && asked.mentionsPrice && asked.policy && !isSoldOut(named)
-        ? { ...info, reply: `${priceLine(named, lang)}\n${info.reply}` }
+      product && asked.mentionsPrice && asked.policy && !isSoldOut(product)
+        ? { ...info, reply: `${priceLine(product, lang)}\n${info.reply}` }
         : info;
     return named ? { ...answer, memory: aboutProduct(named) } : answer;
   }
@@ -663,6 +721,43 @@ export class RetailTurnService {
     };
   }
 
+  /** The photo's match, or null when it could not be read (then: "send the code"). */
+  private async readPhoto(
+    shopId: string,
+    photo: () => Promise<ImagePhoto | null>,
+  ): Promise<PhotoMatch | null> {
+    // Only its size and type go to Langfuse, never the photo.
+    const bytes = await observe('read-photo', 'span', {}, async (span) => {
+      const read = await photo().catch(() => null);
+      span.update(
+        read
+          ? { output: { bytes: read.bytes.length, mimeType: read.mimeType } }
+          : { level: 'WARNING', statusMessage: 'The photo could not be downloaded.' },
+      );
+      return read;
+    });
+    const images = this.images;
+    if (!bytes || !images) return null;
+    const found = await observe('find-by-photo', 'retriever', {}, async (span) => {
+      const result = await images.find(shopId, bytes);
+      span.update(
+        result.ok
+          ? {
+              output: {
+                match: result.match.kind,
+                top: result.ranked
+                  .slice(0, 3)
+                  .map((item) => ({ code: item.product.code, score: round3(item.score) })),
+              },
+              metadata: { thresholds: PHOTO_THRESHOLDS, timings: result.timings ?? null },
+            }
+          : { output: { match: result.reason }, level: 'WARNING' },
+      );
+      return result;
+    });
+    return found.ok ? found.match : null;
+  }
+
   private handOver(shop: Hotel, reason: OwnerReason, lang: Lang): Answer {
     return {
       reply: say(lang).handover(shop.name),
@@ -801,6 +896,8 @@ function remember(conversation: Conversation, catalogue: CatalogueProduct[]): Me
     search: (recent(state?.searchAt) && state?.search) || null,
   };
 }
+
+const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
 function sessionMessages(conversation: Conversation, inboundMessageId: string): StoredTurn[] {
   const since = conversation.sessionStartedAt?.getTime() ?? 0;

@@ -11,6 +11,7 @@ import { welcomeOptions } from '../../src/channels/welcome';
 import { ConversationTurnService } from '../../src/conversation/turn.service';
 import { industryOf } from '../../src/hotels/industry';
 import { business, createFlow, optionTitles } from './support/flow-harness';
+import { lastReply, sampleShop } from './support/sample-shop';
 
 const shop = () => business({ industry: 'retail', name: 'Asha Boutique' });
 
@@ -111,4 +112,20 @@ void test('shop: without the retail flow the turn fails instead of using the hot
       }),
     /not available/,
   );
+});
+
+void test('a price and a shop question together: the price comes from the product', async () => {
+  const fakes = {
+    info: 'Cash on delivery is available in Chennai.',
+    shopModel: () => ({ answered: 'all', reply: 'COD iruku, Chennai la mattum.' }),
+  };
+  // The product named in the message.
+  const named = await sampleShop(fakes);
+  await named.flow.send('KUR-101 evlo? COD iruka?');
+  assert.match(lastReply(named.flow).text, /₹1,299[\s\S]*COD iruku/);
+  // The product being discussed, from the message before (or a photo).
+  const carried = await sampleShop(fakes);
+  await carried.flow.send('KUR-101 kaatunga');
+  await carried.flow.send('idhu evlo? COD iruka?');
+  assert.match(lastReply(carried.flow).text, /₹1,299[\s\S]*COD iruku/);
 });

@@ -81,9 +81,9 @@ async function bootstrap(): Promise<void> {
     raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }),
   );
 
-  // Product photos for shops.
+  // Product photos for shops, and a photo to find among them.
   app.use(
-    /^\/api\/hotels\/[^/]+\/products\/photos$/,
+    /^\/api\/hotels\/[^/]+\/products\/(photos|search-by-photo)$/,
     raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }),
   );
 

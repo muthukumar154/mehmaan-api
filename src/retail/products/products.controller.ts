@@ -6,6 +6,8 @@ import {
   Get,
   Header,
   HttpCode,
+  HttpException,
+  HttpStatus,
   Inject,
   Param,
   Patch,
@@ -13,7 +15,9 @@ import {
   Put,
   Query,
   Req,
+  ServiceUnavailableException,
 } from '@nestjs/common';
+import { ImageSearchService, PHOTO_SEARCHES_PER_DAY, PHOTO_THRESHOLDS } from '../image-search';
 import type { Request } from 'express';
 import { z } from 'zod';
 import type { Hotel, Prisma } from '../../generated/prisma-mongo';
@@ -222,6 +226,7 @@ export class ProductsController {
     private readonly photoDetails: PhotoDetailsService,
     private readonly imports: ProductImportService,
     private readonly search: ProductSearchService,
+    private readonly images: ImageSearchService,
     private readonly files: ContentRepository,
     private readonly audit: AuditLogRepository,
     private readonly config: ConfigService,
@@ -365,8 +370,59 @@ export class ProductsController {
   @Get('search-status')
   @Header('Cache-Control', 'no-store')
   @RequirePermission('product:read')
-  searchStatus(@CurrentHotel() shop: Hotel) {
-    return this.search.status(shop.id);
+  async searchStatus(@CurrentHotel() shop: Hotel) {
+    const [words, photos] = await Promise.all([
+      this.search.status(shop.id),
+      this.images.status(shop.id),
+    ]);
+    return { ...words, photos };
+  }
+
+  /**
+   * The shop's products most like a photo (the raw JPEG or PNG is the body),
+   * as a customer's photo would be matched. The photo is not kept.
+   */
+  @Post('search-by-photo')
+  @HttpCode(200)
+  @RequirePermission('product:read')
+  async searchByPhoto(@CurrentHotel() shop: Hotel, @Req() request: Request) {
+    const bytes = Buffer.isBuffer(request.body) ? request.body : undefined;
+    const check = checkUpload(bytes, request.headers['content-type'], ['image']);
+    if (!check.ok) throw new BadRequestException(check.error);
+    const found = await this.images.find(shop.id, {
+      bytes: bytes as Buffer,
+      mimeType: check.file.mimeType,
+    });
+    if (!found.ok) {
+      if (found.reason === 'off') {
+        throw new ServiceUnavailableException('Search by photo is not set up on this server.');
+      }
+      if (found.reason === 'limit') {
+        throw new HttpException(
+          `Photo searches are used up for today (${PHOTO_SEARCHES_PER_DAY}). Try again tomorrow.`,
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      throw new ServiceUnavailableException('The photo reader did not answer. Try again.');
+    }
+    const top = found.ranked.slice(0, 6);
+    const photos = await this.products.photoUrls(
+      shop.id,
+      top.map((item) => item.product),
+    );
+    const sure = found.match.kind === 'sure' ? found.match.product.id : null;
+    return {
+      match: found.match.kind,
+      items: top.map(({ product, score }) => ({
+        id: product.id,
+        code: product.code,
+        name: product.name,
+        photoUrl: photos.get(product.id)?.url ?? null,
+        score: Math.round(score * 1000) / 1000,
+        closeness:
+          product.id === sure ? 'same' : score >= PHOTO_THRESHOLDS.similar ? 'similar' : 'far',
+      })),
+    };
   }
 
   /** What importing these rows would do. Saves nothing. */

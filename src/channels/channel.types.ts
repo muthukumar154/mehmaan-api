@@ -1,4 +1,5 @@
 import type { Hotel } from '../generated/prisma-mongo';
+import type { ImagePhoto } from '../llm/image-embeddings.service';
 import type { OutboundRich, RichLimits } from './rich';
 
 /**
@@ -45,6 +46,8 @@ export interface InboundTurn {
   text: string | null;
   mediaType: string | null;
   mediaId: string | null;
+  /** Instagram: where Meta serves the attachment (a photo's CDN link). */
+  mediaUrl?: string | null;
   contactName: string | null;
   username: string | null;
   /** Only channels keyed on a phone number know it. */
@@ -149,6 +152,12 @@ export interface ChannelAdapter {
 
   /** Read receipt + typing indicator for the message being answered. */
   showTyping(target: ChannelTarget, providerMessageId: string): Promise<void>;
+
+  /** A photo the guest sent, for shop photo search. Null when it cannot be read. */
+  downloadMedia?(
+    target: ChannelTarget,
+    media: { mediaId: string | null; url: string | null },
+  ): Promise<ImagePhoto | null>;
 
   /** Best-effort profile lookup for a new contact. */
   profile?(target: ChannelTarget): Promise<ChannelProfile | null>;

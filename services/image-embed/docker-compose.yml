@@ -1,0 +1,32 @@
+# On the VPS: the model service behind Caddy, which gets the HTTPS
+# certificate for IMAGE_EMBED_DOMAIN by itself. Put the values in .env next
+# to this file (see .env.example), then: docker compose up -d --build
+services:
+  embed:
+    build: .
+    restart: unless-stopped
+    environment:
+      IMAGE_EMBED_KEY: ${IMAGE_EMBED_KEY:?set IMAGE_EMBED_KEY in .env}
+      IMAGE_EMBED_THREADS: ${IMAGE_EMBED_THREADS:-4}
+    expose:
+      - "8080"
+    mem_limit: 3g
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - embed
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      IMAGE_EMBED_DOMAIN: ${IMAGE_EMBED_DOMAIN:?set IMAGE_EMBED_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  caddy-data:
+  caddy-config:

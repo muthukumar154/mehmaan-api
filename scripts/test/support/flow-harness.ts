@@ -4,6 +4,7 @@
  * a business does with a message and what it must never touch.
  */
 import type { Conversation, Hotel } from '../../../src/generated/prisma-mongo';
+import type { ImageSearchService } from '../../../src/retail/image-search';
 import type { ReplyDecision } from '../../../src/agent/reply.schema';
 import type { InboundTurn } from '../../../src/channels/channel.types';
 import type { OrdersService } from '../../../src/retail/orders/orders.service';
@@ -54,6 +55,8 @@ export interface ShopFakes {
   posts?: Record<string, string>;
   /** Takes orders in the chat; without it, wanting to order goes to the owner. */
   orders?: OrdersService;
+  /** Finds a customer's photo; without it, photos are not read. */
+  images?: Pick<ImageSearchService, 'enabled' | 'find'>;
 }
 
 export function createFlow(
@@ -200,6 +203,7 @@ export function createFlow(
       } as never,
       undefined,
       shopFakes.orders,
+      shopFakes.images as never,
     ),
   );
 
@@ -229,6 +233,11 @@ export function createFlow(
         sendInteractive: () => Promise.resolve(null),
         target: () => Promise.resolve({}),
         showTyping: () => Promise.resolve(),
+        // A test photo is its media id: the fake photo search reads that.
+        downloadMedia: (_target: unknown, media: { mediaId: string | null }) =>
+          Promise.resolve(
+            media.mediaId ? { bytes: Buffer.from(media.mediaId), mimeType: 'image/jpeg' } : null,
+          ),
       }),
     } as never,
     undefined,

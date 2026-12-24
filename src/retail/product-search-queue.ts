@@ -2,6 +2,8 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OutboxJobRepository } from '../prisma/mongo/repositories/outbox.repository';
 
 export const PRODUCT_SEARCH_JOB = 'product.search_sync';
+/** Product photos as vectors, for search by photo. */
+export const PRODUCT_IMAGE_JOB = 'product.image_sync';
 
 /**
  * Edits within this window share one job, so an import of 500 products is one
@@ -21,18 +23,21 @@ export class ProductSearchQueue {
 
   constructor(private readonly jobs: OutboxJobRepository) {}
 
+  /** Both searches: by words and meaning, and by photo. */
   async changed(hotelId: string): Promise<void> {
     const window = Math.floor(Date.now() / WINDOW_MS);
-    try {
-      await this.jobs.enqueue({
-        type: PRODUCT_SEARCH_JOB,
-        payload: { hotelId },
-        idempotencyKey: `${PRODUCT_SEARCH_JOB}:${hotelId}:${window}`,
-        orderingKey: `${PRODUCT_SEARCH_JOB}:${hotelId}`,
-        runAt: new Date((window + 1) * WINDOW_MS + DELAY_MS),
-      });
-    } catch (error) {
-      this.logger.warn(`Search update not queued for ${hotelId}: ${(error as Error).message}`);
+    for (const type of [PRODUCT_SEARCH_JOB, PRODUCT_IMAGE_JOB]) {
+      try {
+        await this.jobs.enqueue({
+          type,
+          payload: { hotelId },
+          idempotencyKey: `${type}:${hotelId}:${window}`,
+          orderingKey: `${type}:${hotelId}`,
+          runAt: new Date((window + 1) * WINDOW_MS + DELAY_MS),
+        });
+      } catch (error) {
+        this.logger.warn(`${type} not queued for ${hotelId}: ${(error as Error).message}`);
+      }
     }
   }
 }

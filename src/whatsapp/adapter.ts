@@ -1,4 +1,5 @@
 import { Inject, Injectable } from '@nestjs/common';
+import type { ImagePhoto } from '../llm/image-embeddings.service';
 import type { Hotel } from '../generated/prisma-mongo';
 import type {
   ChannelAdapter,
@@ -112,6 +113,14 @@ export class WhatsAppChannelAdapter implements ChannelAdapter {
       token: target.token,
       waMessageId: providerMessageId,
     });
+  }
+
+  async downloadMedia(
+    target: ChannelTarget,
+    media: { mediaId: string | null; url: string | null },
+  ): Promise<ImagePhoto | null> {
+    if (!media.mediaId || !this.transport.downloadMedia) return null;
+    return this.transport.downloadMedia({ mediaId: media.mediaId, token: target.token });
   }
 
   permanentReason(error: unknown): string | null {

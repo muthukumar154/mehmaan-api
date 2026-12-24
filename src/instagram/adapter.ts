@@ -7,7 +7,9 @@ import type {
   InteractiveLimits,
   OutboundInteractive,
 } from '../channels/channel.types';
+import { downloadPhoto } from '../channels/media-download';
 import type { OutboundRich, RichLimits } from '../channels/rich';
+import type { ImagePhoto } from '../llm/image-embeddings.service';
 import { HotelSecretService } from '../hotels/hotel-secret.service';
 import { PermanentJobError } from '../jobs/errors';
 import { InstagramApiError, INSTAGRAM_TRANSPORT, type InstagramTransport } from './transport';
@@ -100,6 +102,14 @@ export class InstagramChannelAdapter implements ChannelAdapter {
     // Instagram has no per-message read receipt; seen + typing is per thread.
     await this.transport.senderAction(target, 'mark_seen');
     await this.transport.senderAction(target, 'typing_on');
+  }
+
+  /** Meta serves the photo from its CDN; the link needs no token. */
+  async downloadMedia(
+    _target: ChannelTarget,
+    media: { mediaId: string | null; url: string | null },
+  ): Promise<ImagePhoto | null> {
+    return media.url ? downloadPhoto(media.url) : null;
   }
 
   profile(target: ChannelTarget): Promise<ChannelProfile | null> {
