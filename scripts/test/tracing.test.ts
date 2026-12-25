@@ -31,6 +31,7 @@ import {
   startTrace,
   stopTracing,
 } from '../../src/observability/tracing';
+import { tracingOptions } from '../../src/observability/langfuse.service';
 import { datasetItemId, replayScores } from '../qa/langfuse-run';
 import type { ReplayResult } from '../qa/replay-core';
 
@@ -152,6 +153,7 @@ void test('the real processor puts session, hotel and environment on every step'
     publicKey: 'pk',
     secretKey: 'sk',
     environment: 'staging',
+    release: 'staging-v1.4.0',
     exporter,
     exportMode: 'immediate',
     mask: ({ data }) => redactValue(data),
@@ -175,6 +177,7 @@ void test('the real processor puts session, hotel and environment on every step'
     assert.equal(span.attributes['session.id'], 'conversation-1');
     assert.equal(span.attributes['user.id'], 'lead-1');
     assert.equal(span.attributes['langfuse.environment'], 'staging');
+    assert.equal(span.attributes['langfuse.release'], 'staging-v1.4.0');
     assert.equal(span.attributes['langfuse.trace.metadata.hotel'], '"pilot"');
   }
   assert.equal(attr(named(exporter, 'answer-guest'), 'input'), 'call <PHONE>');
@@ -449,4 +452,31 @@ void test('replay scores and dataset ids', () => {
     [['replay_error', 1]],
   );
   assert.notEqual(datasetItemId('a', '1'), datasetItemId('b', '1'));
+});
+
+void test('tracing starts with the deployed release; without keys it does not start', () => {
+  const config = {
+    langfusePublicKey: 'pk',
+    langfuseSecretKey: 'sk',
+    langfuseBaseUrl: 'https://jp.cloud.langfuse.com',
+    langfuseEnvironment: 'production',
+    langfuseSampleRate: 1,
+    appRelease: 'production-v1.4.0',
+  };
+  assert.equal(tracingOptions(config)?.release, 'production-v1.4.0');
+  assert.equal(tracingOptions({ ...config, appRelease: undefined })?.release, undefined);
+  assert.equal(tracingOptions({ ...config, langfuseSecretKey: undefined }), null);
+});
+
+void test('a word is sent as a categorical score', () => {
+  const { scores } = install();
+  score({ traceId: 't1', name: 'photo_match', value: 'similar' });
+  score({ traceId: 't1', name: 'handoff', value: false });
+  assert.deepEqual(
+    scores.map(({ name, value, dataType }) => [name, value, dataType]),
+    [
+      ['photo_match', 'similar', 'CATEGORICAL'],
+      ['handoff', 0, 'BOOLEAN'],
+    ],
+  );
 });

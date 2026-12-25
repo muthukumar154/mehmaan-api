@@ -115,6 +115,13 @@ export interface TurnResult {
   link: { label: string; url: string } | null;
   /** Shops: the owner was asked to look, the assistant stays on. */
   ownerAttention?: boolean;
+  /** Shops only: what Langfuse scores and the reply judge need. */
+  retail?: {
+    /** What a customer's photo came to; null when no photo was searched. */
+    photoMatch: 'sure' | 'similar' | 'none' | 'failed' | null;
+    /** The shop material behind a model-written reply; null for rule-made replies. */
+    judgeContext: string | null;
+  };
 }
 
 const KNOWLEDGE_CONFIDENCE_FLOOR = 0.5;
@@ -225,8 +232,24 @@ export class ConversationTurnService {
         degraded: result.degraded,
         outboundMessageId: result.outboundMessageId,
         cards: result.content?.cards?.length ?? 0,
+        photoMatch: result.retail?.photoMatch ?? null,
       },
     });
+    scoreShopTurn(trace.traceId, result);
+    const context = result.retail?.judgeContext;
+    if (context && result.reply) {
+      const { conversation } = input;
+      // Only replies the model wrote from the shop's own words; never throws,
+      // and the customer does not wait for it.
+      void this.judge?.grade({
+        traceId: trace.traceId,
+        conversationId: conversation.id,
+        message: input.text,
+        reply: result.reply,
+        context,
+        names: [conversation.contact?.name, conversation.contact?.username],
+      });
+    }
     return result;
   }
 
@@ -907,6 +930,19 @@ export class ConversationTurnService {
       );
     }
   }
+}
+
+/**
+ * A shop turn's signals, as Langfuse scores: the same names as a hotel turn's
+ * where they mean the same, plus the owner note and what a photo came to.
+ */
+function scoreShopTurn(traceId: string | null, result: TurnResult): void {
+  const add = (name: string, value: number | boolean | string) => score({ traceId, name, value });
+  add('handoff', result.needsHuman);
+  add('knowledge_gap', result.knowledgeGapWorthy);
+  add('fallback', result.degraded.length > 0);
+  add('owner_attention', result.ownerAttention === true);
+  if (result.retail?.photoMatch) add('photo_match', result.retail.photoMatch);
 }
 
 /** Quality signals the turn already computed, as Langfuse scores. */

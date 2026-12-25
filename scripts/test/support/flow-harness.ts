@@ -46,6 +46,8 @@ export function decision(overrides: Partial<ReplyDecision> = {}): ReplyDecision 
 }
 
 export interface ShopFakes {
+  /** Stands in for the reply judge; gets what it would grade. */
+  judge?: { grade: (reply: { message: string; reply: string; context: string }) => Promise<void> };
   products?: ProductsService;
   /** The shop's knowledge base: its whole text, or null when empty. */
   info?: string | null;
@@ -167,7 +169,7 @@ export function createFlow(
     { answer: spy('booking-step', null) } as never,
     { create: spy('booking-link', 'https://example.test/book/t') } as never,
     undefined,
-    undefined,
+    shopFakes.judge as never,
     new RetailTurnService(
       conversations as never,
       messages as never,

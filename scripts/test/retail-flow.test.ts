@@ -129,3 +129,25 @@ void test('a price and a shop question together: the price comes from the produc
   await carried.flow.send('idhu evlo? COD iruka?');
   assert.match(lastReply(carried.flow).text, /₹1,299[\s\S]*COD iruku/);
 });
+
+void test('the reply judge grades model-written shop answers only, with the shop material', async () => {
+  const graded: Array<{ message: string; reply: string; context: string }> = [];
+  const { flow } = await sampleShop({
+    info: 'Cash on delivery is available in Chennai.',
+    shopModel: () => ({ answered: 'all', reply: 'COD iruku, Chennai la mattum.' }),
+    judge: {
+      grade: (reply) => {
+        graded.push(reply);
+        return Promise.resolve();
+      },
+    },
+  });
+  // A price card is made by rules: nothing to grade.
+  await flow.send('KUR-101 evlo?');
+  assert.equal(graded.length, 0);
+  await flow.send('COD iruka?');
+  assert.equal(graded.length, 1);
+  assert.equal(graded[0].message, 'COD iruka?');
+  assert.match(graded[0].reply, /COD iruku/);
+  assert.match(graded[0].context, /Cash on delivery is available in Chennai/);
+});

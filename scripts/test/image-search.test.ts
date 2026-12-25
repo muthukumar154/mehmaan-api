@@ -371,3 +371,34 @@ void test('Langfuse: a photo turn shows the download, the search and the reply, 
     await stopTracing();
   }
 });
+
+void test('Langfuse scores: what each photo came to, and when the owner was asked', async () => {
+  const scores: Array<{ name: string; value: unknown; dataType?: string }> = [];
+  installTracing({
+    processor: new SimpleSpanProcessor(new InMemorySpanExporter()),
+    client: {
+      score: { create: (data: (typeof scores)[number]) => void scores.push(data) },
+      flush: () => Promise.resolve(),
+    } as never,
+    environment: 'test',
+  });
+  try {
+    const { photo } = await photoShop();
+    const scored = async (name: string) => {
+      scores.length = 0;
+      await photo(name);
+      return Object.fromEntries(scores.map((item) => [item.name, [item.value, item.dataType]]));
+    };
+    const sure = await scored('anarkali');
+    assert.deepEqual(sure.photo_match, ['sure', 'CATEGORICAL']);
+    assert.deepEqual(sure.owner_attention, [0, 'BOOLEAN']);
+    assert.deepEqual(sure.handoff, [0, 'BOOLEAN']);
+    const none = await scored('cat');
+    assert.deepEqual(none.photo_match, ['none', 'CATEGORICAL']);
+    assert.deepEqual(none.owner_attention, [1, 'BOOLEAN']);
+    assert.deepEqual((await scored('down')).photo_match, ['failed', 'CATEGORICAL']);
+    assert.deepEqual((await scored('lookalike')).photo_match, ['similar', 'CATEGORICAL']);
+  } finally {
+    await stopTracing();
+  }
+});

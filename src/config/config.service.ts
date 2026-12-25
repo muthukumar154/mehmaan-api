@@ -286,6 +286,11 @@ export class ConfigService {
     return this.env.LANGFUSE_TRACING_ENVIRONMENT ?? this.env.NODE_ENV;
   }
 
+  /** The deployed version, set at build time; traces are compared by it. */
+  get appRelease(): string | undefined {
+    return this.env.APP_RELEASE;
+  }
+
   get langfuseSampleRate(): number {
     return this.env.LANGFUSE_SAMPLE_RATE;
   }

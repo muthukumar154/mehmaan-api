@@ -56,7 +56,8 @@ export interface TracingOptions {
 export interface ScoreInput {
   traceId: string | null | undefined;
   name: string;
-  value: number | boolean;
+  /** A word ('sure', 'none'…) is sent as a categorical score. */
+  value: number | boolean | string;
   comment?: string | null;
   /** Contact names to mask in the comment. */
   names?: Array<string | null | undefined>;
@@ -228,8 +229,9 @@ export function score(input: ScoreInput): void {
       id: `${traceId}-${input.name}`,
       traceId,
       name: input.name,
-      value: Number(value),
-      dataType: typeof value === 'boolean' ? 'BOOLEAN' : 'NUMERIC',
+      ...(typeof value === 'string'
+        ? { value, dataType: 'CATEGORICAL' as const }
+        : { value: Number(value), dataType: typeof value === 'boolean' ? 'BOOLEAN' : 'NUMERIC' }),
       environment,
       ...(input.comment ? { comment: redactValue(input.comment, input.names) as string } : {}),
     }),

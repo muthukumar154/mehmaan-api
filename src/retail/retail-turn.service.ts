@@ -82,7 +82,12 @@ interface Answer {
   provider?: string;
   model?: string;
   modelMs?: number;
+  /** The shop material a model reply was written from, for the reply judge. */
+  judgeContext?: string;
 }
+
+/** What a photo search came to, for the turn's Langfuse score. */
+export type PhotoOutcome = PhotoMatch['kind'] | 'failed';
 
 /** Nothing fits a rule that is never relaxed: say so, with one true fact. */
 function nothingLine(missing: Missing, lang: Lang): string {
@@ -177,7 +182,8 @@ export class RetailTurnService {
         input.text,
         history.filter((turn) => turn.role === 'guest').map((turn) => turn.text ?? ''),
       );
-    const answer = await this.decide(input, conversation, history, lang);
+    const photo: { outcome: PhotoOutcome | null } = { outcome: null };
+    const answer = await this.decide(input, conversation, history, lang, photo);
     const needsHuman = Boolean(answer.handoff);
     const handoffReason = answer.handoff ? retailHandoffReason(answer.handoff) : null;
     const options = answer.options ?? [];
@@ -264,6 +270,10 @@ export class RetailTurnService {
       content,
       link: null,
       ownerAttention: answer.ownerAttention === true,
+      retail: {
+        photoMatch: photo.outcome,
+        judgeContext: answer.provider && answer.reply ? (answer.judgeContext ?? null) : null,
+      },
       timings: {
         retrievalMs: 0,
         modelMs: answer.modelMs ?? 0,
@@ -277,6 +287,8 @@ export class RetailTurnService {
     conversation: Conversation,
     history: StoredTurn[],
     lang: Lang,
+    /** Filled in when a photo is searched. */
+    photo: { outcome: PhotoOutcome | null } = { outcome: null },
   ): Promise<Answer> {
     const shop = input.hotel;
     const t = say(lang);
@@ -290,7 +302,7 @@ export class RetailTurnService {
     // A photo is read only when the words name no product.
     const seen =
       input.photo && !match.products.length && !shared && this.images?.enabled
-        ? await this.readPhoto(shop.id, input.photo)
+        ? await this.readPhoto(shop.id, input.photo, photo)
         : null;
     const named =
       match.products.length === 1
@@ -725,7 +737,9 @@ export class RetailTurnService {
   private async readPhoto(
     shopId: string,
     photo: () => Promise<ImagePhoto | null>,
+    seen: { outcome: PhotoOutcome | null },
   ): Promise<PhotoMatch | null> {
+    seen.outcome = 'failed';
     // Only its size and type go to Langfuse, never the photo.
     const bytes = await observe('read-photo', 'span', {}, async (span) => {
       const read = await photo().catch(() => null);
@@ -755,6 +769,7 @@ export class RetailTurnService {
       );
       return result;
     });
+    if (found.ok) seen.outcome = found.match.kind;
     return found.ok ? found.match : null;
   }
 
@@ -846,6 +861,7 @@ export class RetailTurnService {
         ownerAttention: half,
         sources,
         degraded,
+        judgeContext: material,
         ...used,
       };
     } catch (error) {
