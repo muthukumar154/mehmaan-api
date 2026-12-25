@@ -24,6 +24,8 @@ import { isChannelName } from '../channels/channel.types';
 import { ChannelOutboundService } from '../channels/outbound.service';
 import { StaffCorrectionService } from '../conversation/staff-correction.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { traceIdentity } from '../observability/trace-identity';
+import { LangfuseLinksService } from '../observability/langfuse-links.service';
 
 /**
  * Staff inbox: list, inspect, reply and hand a conversation back to the bot.
@@ -69,6 +71,7 @@ export class ConversationsController {
     private readonly audit: AuditLogRepository,
     @Optional() private readonly realtime?: RealtimeService,
     @Optional() private readonly corrections?: StaffCorrectionService,
+    @Optional() private readonly langfuse?: LangfuseLinksService,
   ) {}
 
   @Get()
@@ -103,9 +106,16 @@ export class ConversationsController {
   @Get(':id')
   @RequirePermission('conversation:read')
   @HotelScoped()
-  async detail(@CurrentHotel() hotel: Hotel, @Param('id') id: string) {
+  async detail(
+    @CurrentHotel() hotel: Hotel,
+    @Param('id') id: string,
+    @CurrentActor() actor?: Actor,
+  ) {
     const conversation = await this.findConversation(hotel, id);
-    const messages = await this.messages.listByConversation(conversation.id, { take: 100 });
+    const [messages, trace] = await Promise.all([
+      this.messages.listByConversation(conversation.id, { take: 100 }),
+      this.traceLink(hotel, conversation, actor),
+    ]);
 
     return {
       conversation: {
@@ -115,8 +125,21 @@ export class ConversationsController {
         handoff: conversation.handoff,
         // Stored newest-first for paging; the UI reads a conversation in order.
         messages: [...messages].reverse().map(toMessage),
+        // Platform admins only: owners and staff have no Langfuse account.
+        ...(trace ? { trace } : {}),
       },
     };
+  }
+
+  /** Where this chat's turns are in Langfuse, for platform admins. */
+  private async traceLink(
+    hotel: Hotel,
+    conversation: Conversation,
+    actor: Actor | undefined,
+  ): Promise<{ sessionId: string; url: string | null } | null> {
+    if (!actor?.platformAdmin) return null;
+    const { sessionId } = traceIdentity(hotel, conversation);
+    return { sessionId, url: (await this.langfuse?.sessionUrl(sessionId)) ?? null };
   }
 
   /** Older messages for infinite scroll; oldest first, like the detail view. */

@@ -155,8 +155,9 @@ export interface TraceInput {
   metadata?: Record<string, unknown>;
   /** Short labels copied to every step. Not masked: never guest details. */
   shared?: Record<string, string>;
-  /** Groups traces: the conversation id. Never a channel user id (a phone number). */
+  /** Groups traces. Not masked: a guest turn's is `business:channel:channelUser` (see `traceIdentity`). */
   sessionId?: string | null;
+  /** Not masked: a guest turn's is the channel user (a phone number on WhatsApp). */
   userId?: string | null;
   tags?: string[];
   /** Contact names to mask everywhere in this trace. */

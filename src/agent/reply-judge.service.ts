@@ -8,7 +8,8 @@ import { buildJudgePrompt, judgeSchema } from './judge';
 export interface LiveReply {
   /** The trace of the turn being graded; null when it was not traced. */
   traceId: string | null;
-  conversationId: string;
+  /** The Langfuse session of the graded turn; the grading joins it. */
+  sessionId: string;
   message: string;
   reply: string;
   context: string;
@@ -49,7 +50,7 @@ export class ReplyJudgeService {
           type: 'evaluator',
           input: { message: reply.message, reply: reply.reply },
           metadata: { gradedTraceId: traceId },
-          sessionId: reply.conversationId,
+          sessionId: reply.sessionId,
           names,
         },
         async (trace) => {

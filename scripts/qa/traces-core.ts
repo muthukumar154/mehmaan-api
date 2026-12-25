@@ -46,7 +46,7 @@ export interface TraceReport {
   ms: number | null;
   hotel: string | null;
   channel: string | null;
-  /** The conversation (Langfuse session): open it in the inbox. */
+  /** The Langfuse session: business:channel:channel user. */
   conversationId: string | null;
   environment: string | null;
   input: string | null;

@@ -31,6 +31,7 @@ import { mergeStay, nightsBetween, todayIn, type StaySlots } from '../booking/st
 import { toSlots } from '../booking/booking.service';
 import { resolveAgentConfig } from '../agent/orchestrator/agent-config';
 import { ReplyJudgeService } from '../agent/reply-judge.service';
+import { traceIdentity } from '../observability/trace-identity';
 import { maskNames, observe, score, startTrace, type Observation } from '../observability/tracing';
 import { ContentService, type ContentAnswer } from '../content/content.service';
 import { pickedRoom, roomChoices, roomsIntro } from '../booking/room-cards';
@@ -202,9 +203,7 @@ export class ConversationTurnService {
         metadata: { inboundMessageId: input.inboundMessageId },
         // On every step, so cost and speed can be filtered per hotel.
         shared: { hotel: hotel.slug, channel: conversation.channel },
-        // Never channelUserId: on WhatsApp it is the guest's phone number.
-        sessionId: conversation.id,
-        userId: conversation.leadId,
+        ...traceIdentity(hotel, conversation),
         tags: [conversation.channel, hotel.slug],
         names: [conversation.contact?.name, conversation.contact?.username],
       },
@@ -243,7 +242,7 @@ export class ConversationTurnService {
       // and the customer does not wait for it.
       void this.judge?.grade({
         traceId: trace.traceId,
-        conversationId: conversation.id,
+        sessionId: traceIdentity(input.hotel, conversation).sessionId,
         message: input.text,
         reply: result.reply,
         context,
@@ -847,7 +846,7 @@ export class ConversationTurnService {
       // Never throws, and the guest does not wait for it.
       void this.judge?.grade({
         traceId: trace.traceId,
-        conversationId: conversation.id,
+        sessionId: traceIdentity(hotel, conversation).sessionId,
         message: input.text,
         reply: safeReply,
         context: contextText,

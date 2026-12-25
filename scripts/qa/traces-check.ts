@@ -52,7 +52,7 @@ function print(report: TraceReport): void {
       `  slowest:  ${report.slowest.map((s) => `${s.name} ${seconds(s.ms)}`).join(', ')}`,
     );
   }
-  if (report.conversationId) console.log(`  conversation: ${report.conversationId}`);
+  if (report.conversationId) console.log(`  session: ${report.conversationId}`);
   console.log(`  trace: ${report.url ?? report.traceId}`);
 }
 

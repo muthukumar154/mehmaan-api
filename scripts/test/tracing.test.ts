@@ -374,7 +374,7 @@ void test('the judge grades into the original trace and respects its sample rate
   };
   const live = {
     traceId: 'turn-trace',
-    conversationId: 'c1',
+    sessionId: 'h1:whatsapp:919800000000',
     message: 'm',
     reply: 'r',
     context: 'k',

@@ -7,6 +7,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { InMemorySpanExporter, SimpleSpanProcessor } from '@opentelemetry/sdk-trace-base';
+import { LangfuseSpanProcessor } from '@langfuse/otel';
+import { traceIdentity } from '../../src/observability/trace-identity';
 import { installTracing, stopTracing } from '../../src/observability/tracing';
 import {
   decidePhoto,
@@ -398,6 +400,33 @@ void test('Langfuse scores: what each photo came to, and when the owner was aske
     assert.deepEqual(none.owner_attention, [1, 'BOOLEAN']);
     assert.deepEqual((await scored('down')).photo_match, ['failed', 'CATEGORICAL']);
     assert.deepEqual((await scored('lookalike')).photo_match, ['similar', 'CATEGORICAL']);
+  } finally {
+    await stopTracing();
+  }
+});
+
+void test('Langfuse ids, as langchainbot names them: business:channel:user, and the channel user', async () => {
+  const spans = new InMemorySpanExporter();
+  const processor = new LangfuseSpanProcessor({
+    publicKey: 'pk',
+    secretKey: 'sk',
+    environment: 'test',
+    exporter: spans,
+    exportMode: 'immediate',
+  });
+  installTracing({ processor });
+  try {
+    const { shop, photo } = await photoShop();
+    await photo('anarkali');
+    await processor.forceFlush();
+    const root = spans.getFinishedSpans().find((span) => span.name === 'answer-guest');
+    assert.ok(root);
+    assert.equal(root.attributes['session.id'], `${shop.id}:whatsapp:919800000000`);
+    assert.equal(root.attributes['user.id'], '919800000000');
+    assert.deepEqual(traceIdentity({ id: 'h1' }, { channel: 'instagram', channelUserId: '178' }), {
+      sessionId: 'h1:instagram:178',
+      userId: '178',
+    });
   } finally {
     await stopTracing();
   }
