@@ -1,3 +1,4 @@
+import type { ChatImage } from '../../llm/model.service';
 import {
   BadRequestException,
   ConflictException,
@@ -133,7 +134,8 @@ export class InstagramPostImportService {
       throw new NotFoundException('This post was not found on your Instagram account.');
     }
     const notes: string[] = [];
-    const photos = await this.copyPhotos(shop, post, notes);
+    const copy = await this.copyPhotos(shop, post, notes);
+    const photos = copy.photos;
     const facts = readCaption(post.caption);
     notes.push(...facts.notes);
 
@@ -149,11 +151,16 @@ export class InstagramPostImportService {
     const colourOf = new Map<string, string>();
     if (useAi && photos.length) {
       try {
-        const read = await this.photoDetails.read(
-          shop,
-          photos.slice(0, MAX_PHOTOS).map((photo) => photo.fileId),
-          null,
-        );
+        // The AI reads the bytes we just downloaded while they upload to storage.
+        const [read] = await Promise.all([
+          this.photoDetails.read(
+            shop,
+            photos.slice(0, MAX_PHOTOS).map((photo) => photo.fileId),
+            null,
+            copy.loaded,
+          ),
+          copy.stored,
+        ]);
         ai = 'used';
         cells.type = read.type;
         if (read.name) cells.name = read.name;
@@ -174,6 +181,8 @@ export class InstagramPostImportService {
         }
       }
     }
+    // Without AI (or when it failed), the photos must still be stored.
+    await copy.stored;
     if (!cells.price) notes.push('No price in the caption. Type the price.');
 
     // Colours the owner wrote; otherwise the ones seen in the photos.
@@ -273,15 +282,24 @@ export class InstagramPostImportService {
       : null;
   }
 
+  /**
+   * Downloads the post's photos (all at once) and makes their file rows, so
+   * they have ids right away. `stored` finishes the upload to storage in the
+   * background; `loaded` keeps the bytes for the photo reader meanwhile.
+   */
   private async copyPhotos(shop: Hotel, post: InstagramMedia, notes: string[]) {
-    const copied: Array<{ fileId: string; url: string }> = [];
     const wanted = post.photos.slice(0, PRODUCT_LIMITS.photos);
     if (post.photos.length > wanted.length) {
       notes.push(`Only the first ${PRODUCT_LIMITS.photos} photos are taken.`);
     }
+    const downloads = await Promise.all(wanted.map((photo) => this.media.download(photo.url)));
+
+    const photos: Array<{ fileId: string; url: string }> = [];
+    const loaded = new Map<string, ChatImage>();
+    const uploads: Array<{ fileId: string; storageKey: string; bytes: Buffer; mimeType: string }> =
+      [];
     let failed = 0;
-    for (const [index, photo] of wanted.entries()) {
-      const file = await this.media.download(photo.url);
+    for (const [index, file] of downloads.entries()) {
       const check = file ? checkUpload(file.bytes, undefined, ['image']) : null;
       if (!file || !check?.ok) {
         failed += 1;
@@ -297,22 +315,36 @@ export class InstagramPostImportService {
         storageKey: '',
       });
       const storageKey = `${shop.id}/${stored.id}.${check.file.extension}`;
-      try {
-        await this.storage.put(storageKey, file.bytes, check.file.mimeType);
-        await this.files.setStorageKey(stored.id, storageKey);
-      } catch (error) {
-        await this.files.deleteFile(stored.id);
-        throw error;
-      }
-      copied.push({ fileId: stored.id, url: this.config.mediaUrl(stored.id, name) });
+      uploads.push({
+        fileId: stored.id,
+        storageKey,
+        bytes: file.bytes,
+        mimeType: check.file.mimeType,
+      });
+      loaded.set(stored.id, { mimeType: check.file.mimeType, bytes: file.bytes });
+      photos.push({ fileId: stored.id, url: this.config.mediaUrl(stored.id, name) });
     }
     if (failed) notes.push(`${failed} photo${failed === 1 ? '' : 's'} could not be copied.`);
-    if (!copied.length) {
+    if (!photos.length) {
       throw new BadRequestException(
         "This post's photos could not be copied from Instagram. Try again, or add the product by hand.",
       );
     }
-    return copied;
+
+    const stored = Promise.all(
+      uploads.map(async (upload) => {
+        try {
+          await this.storage.put(upload.storageKey, upload.bytes, upload.mimeType);
+          await this.files.setStorageKey(upload.fileId, upload.storageKey);
+        } catch (error) {
+          await this.files.deleteFile(upload.fileId);
+          throw error;
+        }
+      }),
+    ).then(() => undefined);
+    // Awaited by the caller; this only stops an unhandled rejection if it returns early.
+    stored.catch(() => undefined);
+    return { photos, loaded, stored };
   }
 
   private async attachNew(

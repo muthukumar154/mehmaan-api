@@ -171,3 +171,46 @@ void test('the owner is told why the photo filled nothing', async () => {
   await assert.rejects(read({ ...ANSWER, isProduct: false }), /No product was found/);
   await assert.rejects(read(new Error('timeout')), /did not answer. Try again/);
 });
+
+void test('photo reading asks for low image detail, and reuses bytes it was given', async () => {
+  const { service, requests } = photoReader(ANSWER);
+  const loaded = new Map([
+    [PHOTO, { mimeType: 'image/jpeg', bytes: Buffer.from('from-instagram') }],
+  ]);
+  await service.read(SHOP, [PHOTO, PHOTO_2], null, loaded);
+  assert.equal(requests[0].imageDetail, 'low');
+  assert.deepEqual(
+    requests[0].messages[0].images?.map((image) => image.bytes.toString()),
+    ['from-instagram', PHOTO_2],
+    'the given bytes are used; the other photo comes from storage',
+  );
+});
+
+void test('low image detail reaches OpenAI and Gemini; it is left out by default', async (t) => {
+  const bodies: string[] = [];
+  t.mock.method(globalThis, 'fetch', (url: string, init: RequestInit) => {
+    bodies.push(init.body as string);
+    return Promise.resolve(
+      Response.json(
+        url.includes('openai')
+          ? { choices: [{ message: { content: 'ok' } }] }
+          : { candidates: [{ content: { parts: [{ text: 'ok' }] } }] },
+      ),
+    );
+  });
+  const image = { mimeType: 'image/png', bytes: Buffer.from('photo') };
+  for (const imageDetail of ['low', undefined] as const) {
+    for (const llmProvider of ['openai', 'gemini']) {
+      const config = { llmProvider, openAiApiKey: 'k', geminiApiKey: 'k', llmTemperature: 0 };
+      await new ModelService(config as unknown as ConfigService).complete({
+        system: 's',
+        messages: [{ role: 'user', content: 'look', images: [image] }],
+        ...(imageDetail ? { imageDetail } : {}),
+      });
+    }
+  }
+  assert.match(bodies[0], /"detail":"low"/);
+  assert.match(bodies[1], /"mediaResolution":"MEDIA_RESOLUTION_LOW"/);
+  assert.match(bodies[2], /"detail":"auto"/);
+  assert.doesNotMatch(bodies[3], /mediaResolution/);
+});

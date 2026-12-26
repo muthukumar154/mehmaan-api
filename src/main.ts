@@ -87,6 +87,9 @@ async function bootstrap(): Promise<void> {
     raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }),
   );
 
+  // A cropped photo for an Instagram post (JPEG, 8 MB at most).
+  app.use(/^\/api\/hotels\/[^/]+\/posts\/photo$/, raw({ type: ['image/jpeg'], limit: '9mb' }));
+
   // Knowledge-base documents (PDF, DOCX, TXT, MD): the file is the body.
   app.use(
     /^\/api\/hotels\/[^/]+\/kb\/documents$/,

@@ -175,6 +175,18 @@ export class ContentRepository {
       select: { photoFileIds: true },
     });
     for (const product of products) for (const id of product.photoFileIds) used.add(id);
+    // And photos (and Reel videos) of Instagram posts made from the dashboard, scheduled or done.
+    const posts = await this.client.instagramPublish.findMany({
+      where: {
+        hotelId: { in: [...new Set(linked.map((file) => file.hotelId))] },
+        status: { not: 'cancelled' },
+      },
+      select: { imageFileId: true, videoFileId: true },
+    });
+    for (const post of posts) {
+      used.add(post.imageFileId);
+      if (post.videoFileId) used.add(post.videoFileId);
+    }
     return [...pending, ...linked.filter((file) => !used.has(file.id))].slice(0, take);
   }
 

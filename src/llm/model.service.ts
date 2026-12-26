@@ -22,6 +22,13 @@ export interface ChatImage {
   bytes: Buffer;
 }
 
+/**
+ * How closely the model looks at images. "low" is much faster and cheaper
+ * (OpenAI reads a 512px copy; Gemini uses low media resolution): enough to
+ * tell a product's type, colour and look, not to read small print.
+ */
+export type ImageDetail = 'low' | 'auto';
+
 export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
@@ -32,6 +39,8 @@ export interface ChatMessage {
 export interface CompletionRequest {
   system: string;
   messages: ChatMessage[];
+  /** Default "auto": the provider decides. */
+  imageDetail?: ImageDetail;
   json?: boolean;
   maxTokens?: number;
   temperature?: number;
@@ -281,7 +290,10 @@ export class ModelService {
                         { type: 'text', text: message.content },
                         ...message.images.map(({ mimeType, bytes }) => ({
                           type: 'image_url',
-                          image_url: { url: `data:${mimeType};base64,${bytes.toString('base64')}` },
+                          image_url: {
+                            url: `data:${mimeType};base64,${bytes.toString('base64')}`,
+                            detail: request.imageDetail ?? 'auto',
+                          },
                         })),
                       ]
                     : message.content,
@@ -348,6 +360,9 @@ export class ModelService {
                 maxOutputTokens: request.maxTokens ?? 500,
                 // The hot path wants a reply, not a reasoning trace.
                 thinkingConfig: { thinkingBudget: 0 },
+                ...(request.imageDetail === 'low'
+                  ? { mediaResolution: 'MEDIA_RESOLUTION_LOW' }
+                  : {}),
                 ...(request.json ? { responseMimeType: 'application/json' } : {}),
               },
             }),
