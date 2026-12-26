@@ -16,3 +16,6 @@ coverage
 .idea
 Dockerfile
 docker-compose*.yml
+
+# The photo model service is built on its own (services/image-embed).
+services

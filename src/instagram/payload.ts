@@ -34,6 +34,8 @@ export interface InstagramInbound {
   choiceId: string | null;
   /** The post or reel the customer shared into the chat, when Meta names it. */
   sharedPostId: string | null;
+  /** A photo the customer sent: where Meta serves it (expires after a while). */
+  mediaUrl?: string | null;
 }
 
 /**
@@ -158,7 +160,12 @@ function parseEvent(accountId: string, event: Json): InstagramInbound | null {
     choiceId:
       kind === 'text' && isObject(message.quick_reply) ? str(message.quick_reply.payload) : null,
     sharedPostId: echo ? null : sharedPostId,
+    mediaUrl: kind === 'media' && firstType === 'image' ? imageUrl(attachments[0]) : null,
   };
+}
+
+function imageUrl(attachment: Json): string | null {
+  return isObject(attachment.payload) ? str(attachment.payload.url) : null;
 }
 
 /** The shop's own comments and replies inside a thread are not questions to answer. */

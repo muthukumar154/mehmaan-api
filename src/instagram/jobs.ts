@@ -26,6 +26,7 @@ export const instagramInboundJobSchema = z.object({
   // Optional so jobs queued before quick replies existed still parse.
   choiceId: z.string().nullable().optional(),
   sharedPostId: z.string().nullable().optional(),
+  mediaUrl: z.string().nullable().optional(),
 });
 
 export type InstagramInboundJobPayload = z.infer<typeof instagramInboundJobSchema>;
@@ -46,6 +47,7 @@ export function toInstagramJobPayload(
     rawType: message.rawType,
     choiceId: message.choiceId,
     sharedPostId: message.sharedPostId,
+    mediaUrl: message.mediaUrl ?? null,
   };
 }
 
@@ -68,6 +70,7 @@ export function instagramToInboundTurn(payload: InstagramInboundJobPayload): Inb
     choiceId: payload.choiceId ?? null,
     replyToProviderMessageId: null,
     sharedPostId: payload.sharedPostId ?? null,
+    mediaUrl: payload.mediaUrl ?? null,
   };
 }
 

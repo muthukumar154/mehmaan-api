@@ -145,6 +145,12 @@ export class ConfigService {
     return this.env.EMBEDDING_PROVIDER;
   }
 
+  /** The photo model service for shop image search; null turns it off. */
+  get imageEmbed(): { url: string; key: string } | null {
+    const url = this.env.IMAGE_EMBED_URL;
+    return url ? { url: url.replace(/\/+$/, ''), key: this.env.IMAGE_EMBED_KEY ?? '' } : null;
+  }
+
   /** Explicit cosine floor for vector-only matches; null means provider default. */
   get kbMinSimilarity(): number | null {
     return this.env.KB_MIN_SIMILARITY ?? null;
@@ -278,6 +284,11 @@ export class ConfigService {
 
   get langfuseEnvironment(): string {
     return this.env.LANGFUSE_TRACING_ENVIRONMENT ?? this.env.NODE_ENV;
+  }
+
+  /** The deployed version, set at build time; traces are compared by it. */
+  get appRelease(): string | undefined {
+    return this.env.APP_RELEASE;
   }
 
   get langfuseSampleRate(): number {

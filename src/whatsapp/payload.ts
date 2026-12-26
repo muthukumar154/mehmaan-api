@@ -164,7 +164,8 @@ function parseMessage(
     return {
       ...base,
       kind: 'media',
-      text: null,
+      // A photo's caption is the customer's question about it ("M size iruka?").
+      text: asString(media?.caption)?.trim() || null,
       mediaType: type,
       mediaId: asString(media?.id),
     };

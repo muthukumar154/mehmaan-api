@@ -1,6 +1,31 @@
 import { Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '../config/config.service';
-import { startTracing, stopTracing } from './tracing';
+import { startTracing, stopTracing, type TracingOptions } from './tracing';
+
+type TracingConfig = Pick<
+  ConfigService,
+  | 'langfusePublicKey'
+  | 'langfuseSecretKey'
+  | 'langfuseBaseUrl'
+  | 'langfuseEnvironment'
+  | 'langfuseSampleRate'
+  | 'appRelease'
+>;
+
+/** What tracing starts with; null without keys. */
+export function tracingOptions(config: TracingConfig): TracingOptions | null {
+  const publicKey = config.langfusePublicKey;
+  const secretKey = config.langfuseSecretKey;
+  if (!publicKey || !secretKey) return null;
+  return {
+    publicKey,
+    secretKey,
+    baseUrl: config.langfuseBaseUrl,
+    environment: config.langfuseEnvironment,
+    sampleRate: config.langfuseSampleRate,
+    release: config.appRelease,
+  };
+}
 
 /**
  * Turns Langfuse tracing on at boot and flushes it on shutdown. Optional: with
@@ -14,21 +39,15 @@ export class LangfuseService implements OnModuleInit, OnApplicationShutdown {
   constructor(private readonly config: ConfigService) {}
 
   onModuleInit(): void {
-    const publicKey = this.config.langfusePublicKey;
-    const secretKey = this.config.langfuseSecretKey;
-    if (!publicKey || !secretKey) {
+    const options = tracingOptions(this.config);
+    if (!options) {
       this.logger.warn('Langfuse keys are not set — tracing disabled.');
       return;
     }
     try {
-      startTracing({
-        publicKey,
-        secretKey,
-        baseUrl: this.config.langfuseBaseUrl,
-        environment: this.config.langfuseEnvironment,
-        sampleRate: this.config.langfuseSampleRate,
-      });
-      this.logger.log(`Langfuse tracing enabled (${this.config.langfuseEnvironment}).`);
+      startTracing(options);
+      const release = options.release ? `, ${options.release}` : '';
+      this.logger.log(`Langfuse tracing enabled (${options.environment}${release}).`);
     } catch (error) {
       this.logger.error(`Langfuse tracing could not start: ${(error as Error).message}`);
     }

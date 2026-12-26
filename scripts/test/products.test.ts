@@ -206,7 +206,14 @@ void test('staff can open products and change stock, and nothing else', () => {
       Permission | undefined;
     return needed && staff.has(needed);
   });
-  assert.deepEqual(allowed.sort(), ['get', 'list', 'searchStatus', 'setStock', 'setup']);
+  assert.deepEqual(allowed.sort(), [
+    'get',
+    'list',
+    'searchByPhoto',
+    'searchStatus',
+    'setStock',
+    'setup',
+  ]);
 });
 
 const belt = { name: 'Belt', prefix: 'bel', sizes: ['28', 'free size', 'Free Size'], chart: false };

@@ -52,6 +52,13 @@ export const envSchema = z.object({
   LLM_FALLBACK_PROVIDER: z.enum(['openai', 'gemini']).default('gemini'),
   EMBEDDING_MODEL: z.string().default('text-embedding-3-small'),
   EMBEDDING_PROVIDER: z.enum(['auto', 'openai', 'fake']).default('auto'),
+  // Shop photo search (services/image-embed). Unset: customer photos are not read.
+  IMAGE_EMBED_URL: z
+    .string()
+    .url()
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
+  IMAGE_EMBED_KEY: z.string().optional(),
 
   // Knowledge base. Unset KB_MIN_SIMILARITY means 0.25 for real embeddings and
   // 0 for the deterministic dev embedder, whose cosine scale is different.
@@ -120,6 +127,8 @@ export const envSchema = z.object({
   // AI judge (one extra model call each; 0 turns it off).
   LANGFUSE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(1),
   LANGFUSE_JUDGE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
+  /** The deployed version, e.g. production-v1.4.0: tags Langfuse traces. */
+  APP_RELEASE: z.string().trim().min(1).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
+import type { ImagePhoto } from '../llm/image-embeddings.service';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { Conversation, ConversationContext, Hotel, Prisma } from '../generated/prisma-mongo';
@@ -30,6 +31,7 @@ import { mergeStay, nightsBetween, todayIn, type StaySlots } from '../booking/st
 import { toSlots } from '../booking/booking.service';
 import { resolveAgentConfig } from '../agent/orchestrator/agent-config';
 import { ReplyJudgeService } from '../agent/reply-judge.service';
+import { traceIdentity } from '../observability/trace-identity';
 import { maskNames, observe, score, startTrace, type Observation } from '../observability/tracing';
 import { ContentService, type ContentAnswer } from '../content/content.service';
 import { pickedRoom, roomChoices, roomsIntro } from '../booking/room-cards';
@@ -77,6 +79,8 @@ export interface TurnInput {
   bookingForm?: BookingFormData | null;
   /** Shops: the customer sent a photo, post or voice message, maybe with a caption. */
   attachment?: boolean;
+  /** Shops: reads the photo the customer sent, only if the shop looks at it. */
+  photo?: (() => Promise<ImagePhoto | null>) | null;
   /** Shops on Instagram: the shop's post or reel the customer shared. */
   sharedPostId?: string | null;
 }
@@ -110,6 +114,15 @@ export interface TurnResult {
   content: ContentPayload | null;
   /** Server-made link button for this reply (the booking page), never model output. */
   link: { label: string; url: string } | null;
+  /** Shops: the owner was asked to look, the assistant stays on. */
+  ownerAttention?: boolean;
+  /** Shops only: what Langfuse scores and the reply judge need. */
+  retail?: {
+    /** What a customer's photo came to; null when no photo was searched. */
+    photoMatch: 'sure' | 'similar' | 'none' | 'failed' | null;
+    /** The shop material behind a model-written reply; null for rule-made replies. */
+    judgeContext: string | null;
+  };
 }
 
 const KNOWLEDGE_CONFIDENCE_FLOOR = 0.5;
@@ -190,9 +203,7 @@ export class ConversationTurnService {
         metadata: { inboundMessageId: input.inboundMessageId },
         // On every step, so cost and speed can be filtered per hotel.
         shared: { hotel: hotel.slug, channel: conversation.channel },
-        // Never channelUserId: on WhatsApp it is the guest's phone number.
-        sessionId: conversation.id,
-        userId: conversation.leadId,
+        ...traceIdentity(hotel, conversation),
         tags: [conversation.channel, hotel.slug],
         names: [conversation.contact?.name, conversation.contact?.username],
       },
@@ -204,10 +215,41 @@ export class ConversationTurnService {
    * One flow per industry. Everything in `runTurn` is the hotel product, so a
    * shop must never fall through to it: a missing retail flow is an error.
    */
-  private runFor(input: TurnInput, trace: Observation): Promise<TurnResult> {
+  private async runFor(input: TurnInput, trace: Observation): Promise<TurnResult> {
     if (industryOf(input.hotel) === 'hotel') return this.runTurn(input, trace);
     if (!this.retail) throw new ServiceUnavailableException('The assistant is not available.');
-    return this.retail.run(input);
+    // A photo has no words: name it, so photo turns can be found in Langfuse.
+    if (input.photo && !input.text.trim()) trace.update({ input: '[photo]' });
+    const result = await this.retail.run(input);
+    trace.update({
+      output: result.reply,
+      metadata: {
+        answeredBy: result.model,
+        intent: result.intent,
+        handoffReason: result.needsHuman ? (result.decision?.handoffReason ?? null) : null,
+        ownerAttention: result.ownerAttention ?? false,
+        degraded: result.degraded,
+        outboundMessageId: result.outboundMessageId,
+        cards: result.content?.cards?.length ?? 0,
+        photoMatch: result.retail?.photoMatch ?? null,
+      },
+    });
+    scoreShopTurn(trace.traceId, result);
+    const context = result.retail?.judgeContext;
+    if (context && result.reply) {
+      const { conversation } = input;
+      // Only replies the model wrote from the shop's own words; never throws,
+      // and the customer does not wait for it.
+      void this.judge?.grade({
+        traceId: trace.traceId,
+        sessionId: traceIdentity(input.hotel, conversation).sessionId,
+        message: input.text,
+        reply: result.reply,
+        context,
+        names: [conversation.contact?.name, conversation.contact?.username],
+      });
+    }
+    return result;
   }
 
   private async runTurn(input: TurnInput, trace: Observation): Promise<TurnResult> {
@@ -804,7 +846,7 @@ export class ConversationTurnService {
       // Never throws, and the guest does not wait for it.
       void this.judge?.grade({
         traceId: trace.traceId,
-        conversationId: conversation.id,
+        sessionId: traceIdentity(hotel, conversation).sessionId,
         message: input.text,
         reply: safeReply,
         context: contextText,
@@ -887,6 +929,19 @@ export class ConversationTurnService {
       );
     }
   }
+}
+
+/**
+ * A shop turn's signals, as Langfuse scores: the same names as a hotel turn's
+ * where they mean the same, plus the owner note and what a photo came to.
+ */
+function scoreShopTurn(traceId: string | null, result: TurnResult): void {
+  const add = (name: string, value: number | boolean | string) => score({ traceId, name, value });
+  add('handoff', result.needsHuman);
+  add('knowledge_gap', result.knowledgeGapWorthy);
+  add('fallback', result.degraded.length > 0);
+  add('owner_attention', result.ownerAttention === true);
+  if (result.retail?.photoMatch) add('photo_match', result.retail.photoMatch);
 }
 
 /** Quality signals the turn already computed, as Langfuse scores. */

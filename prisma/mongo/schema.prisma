@@ -1066,6 +1066,21 @@ model ProductVector {
   @@map("product_vectors")
 }
 
+/// A product photo as a vector, for finding a customer's photo among the
+/// shop's. `id` is the photo's file id: files never change, so a vector is
+/// made once per photo and model.
+model ProductImageVector {
+  id        String   @id @map("_id")
+  hotelId   String
+  /// The photo model; a vector from another model is never compared.
+  model     String
+  vector    Float[]
+  updatedAt DateTime @updatedAt
+
+  @@index([hotelId])
+  @@map("product_image_vectors")
+}
+
 // ── Retail: orders ───────────────────────────────────────────────────────
 
 /// How a shop takes orders. Missing means the defaults below.

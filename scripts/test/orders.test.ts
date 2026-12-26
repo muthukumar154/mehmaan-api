@@ -433,3 +433,14 @@ void test('orders: after "add more", a code goes straight to choosing it; checko
   assert.doesNotMatch(await say(again.flow, 'price?'), /Which size/);
   assert.match(await say(again.flow, 'checkout'), /Your name/);
 });
+
+void test('a tapped card button keeps the language of the card (it says "Sizes", not English)', async () => {
+  const tamil = await sampleShop({ orders: true });
+  await tamil.flow.send('KUR-101 evlo?');
+  assert.match(await say(tamil.flow, 'Sizes KUR-101'), /Stock la iruku:/);
+  const hindi = await sampleShop({ orders: true });
+  await hindi.flow.send('KUR-101 kitne ka hai?');
+  assert.match(await say(hindi.flow, 'Sizes KUR-101'), /Stock mein:/);
+  // Typed English after a Tanglish card is English.
+  assert.match(await say(tamil.flow, 'what sizes do you have?'), /Available|Sizes in stock/);
+});

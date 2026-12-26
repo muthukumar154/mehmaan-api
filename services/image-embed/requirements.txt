@@ -1,0 +1,7 @@
+# CPU-only torch keeps the image small; see the Dockerfile's index URL.
+torch>=2.9
+open_clip_torch>=3.0
+fastapi>=0.120
+uvicorn[standard]>=0.38
+pillow>=11
+python-multipart>=0.0.20

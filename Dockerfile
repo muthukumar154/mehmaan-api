@@ -44,6 +44,10 @@ RUN pnpm prune --prod
 
 # ── Runtime ───────────────────────────────────────────────────────────────
 FROM base AS runtime
+# The version being deployed, e.g. --build-arg APP_RELEASE=production-v1.4.0:
+# Langfuse traces carry it, so a release can be compared with the one before.
+ARG APP_RELEASE
+ENV APP_RELEASE=$APP_RELEASE
 ENV NODE_ENV=production \
     PORT=3000 \
     UPLOAD_DIR=/data/uploads

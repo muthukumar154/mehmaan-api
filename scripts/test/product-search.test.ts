@@ -185,8 +185,13 @@ void test('the assistant gets the search and orders, whatever order the app load
   const { OrdersService } = require('../../src/retail/orders/orders.service') as {
     OrdersService: object;
   };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { ImageSearchService } = require('../../src/retail/image-search') as {
+    ImageSearchService: object;
+  };
   const types = Reflect.getMetadata('design:paramtypes', RetailTurnService) as unknown[];
-  assert.equal(types.at(-2), ProductSearchService);
-  // The same holds for taking orders.
-  assert.equal(types.at(-1), OrdersService);
+  assert.equal(types.at(-3), ProductSearchService);
+  // The same holds for taking orders, and for finding a photo.
+  assert.equal(types.at(-2), OrdersService);
+  assert.equal(types.at(-1), ImageSearchService);
 });
