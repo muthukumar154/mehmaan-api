@@ -7,6 +7,7 @@ import { SessionGuard } from './auth/guards/session.guard';
 import { ConfigModule } from './config/config.module';
 import { ContentModule } from './content/content.module';
 import { DirectBookingModule } from './booking/direct/direct-booking.module';
+import { OrdersModule } from './retail/orders/orders.module';
 import { ProductsModule } from './retail/products/products.module';
 import { ReservationsModule } from './reservations/reservations.module';
 import { ConversationsModule } from './conversations/conversations.module';
@@ -38,6 +39,7 @@ import { InstagramModule } from './instagram/instagram.module';
     DirectBookingModule,
     ReservationsModule,
     ProductsModule,
+    OrdersModule,
     AgentModule,
     WhatsAppModule,
     InstagramModule,

@@ -33,8 +33,10 @@ import {
 
 const WEBHOOK_PATH = '/api/webhooks/instagram';
 const OBJECT = 'instagram';
-// messaging_postbacks carries card button taps (Explore / Book now).
-const FIELDS = ['messages', 'messaging_postbacks'];
+// messaging_postbacks carries card button taps (Explore / Book now, a shop's
+// Order / Sizes); comments carries comments on a shop's posts, answered by DM.
+// Saving the webhook adds these fields at Meta; it never removes others.
+const FIELDS = ['messages', 'messaging_postbacks', 'comments'];
 
 async function main(): Promise<void> {
   const config = new ConfigService();

@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import type { ReplyDecision } from '../agent/reply.schema';
@@ -12,8 +12,12 @@ import { observe } from '../observability/tracing';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { InstagramPostRepository } from '../prisma/mongo/repositories/instagram-post.repository';
-import { browse, unknownCode, type Found } from './browse';
-import { replyLanguage, type Lang } from './language';
+import { browse, unknownCode, type Found, type Missing } from './browse';
+import { orderTurn, itemLines, subtotal, type OrderReply } from './orders/order-flow';
+import { orderText } from './orders/order-replies';
+import { orderPolicyOf, OrdersService } from './orders/orders.service';
+import { ProductSearchService } from './product-search';
+import { isLang, languageOf, replyLanguage, type Lang } from './language';
 import { matchProducts } from './product-match';
 import { productChoiceId } from './product-choice';
 import { isAvailable } from './products/product-types';
@@ -32,6 +36,7 @@ import {
   sizeAdvice,
   sizesLine,
   stockLine,
+  rupees,
   title,
   wanted,
 } from './replies';
@@ -77,6 +82,25 @@ interface Answer {
   modelMs?: number;
 }
 
+/** Nothing fits a rule that is never relaxed: say so, with one true fact. */
+function nothingLine(missing: Missing, lang: Lang): string {
+  const t = say(lang);
+  switch (missing.rule) {
+    case 'type':
+      return missing.soldOut ? t.kindSoldOut(missing.what) : t.noKind(missing.what);
+    case 'wearer':
+      return t.noneFor(missing.what, missing.wearer.toLowerCase());
+    case 'size': {
+      const first = missing.soldOut
+        ? t.soldOutIn(title(missing.soldOut), wanted(missing))
+        : t.noneInSize(missing.what, missing.size);
+      return missing.sizes.length ? `${first} ${t.sizesInStock(missing.sizes.join(', '))}` : first;
+    }
+    case 'budget':
+      return `${t.noneUnder(missing.what, rupees(missing.budget * 100))} ${t.startsAt(missing.what, rupees(missing.from))}`;
+  }
+}
+
 /**
  * One turn for a shop. The order of the checks in `decide` is the product
  * behaviour: people first, then the shop's product data, then its written
@@ -94,6 +118,10 @@ export class RetailTurnService {
     private readonly retrieval: RetrievalService,
     private readonly models: ModelService,
     private readonly posts: InstagramPostRepository,
+    /** Ranks by meaning; without it, words alone rank. */
+    @Optional() private readonly search?: ProductSearchService,
+    /** Takes orders in the chat; without it, wanting to order goes to the owner. */
+    @Optional() private readonly orders?: OrdersService,
   ) {}
 
   async run(input: TurnInput): Promise<TurnResult> {
@@ -103,10 +131,24 @@ export class RetailTurnService {
     const conversation =
       (await this.conversations.findById(input.conversation.id)) ?? input.conversation;
     const history = sessionMessages(conversation, input.inboundMessageId);
-    const lang = replyLanguage(
-      input.text,
-      history.filter((turn) => turn.role === 'guest').map((turn) => turn.text ?? ''),
-    );
+    // While an order is taken, the assistant keeps the language of its own
+    // last question: a name, phone, address or PIN says nothing about it
+    // ("Anna Nagar" is a place, not Tamil), and neither does a tap.
+    const step = conversation.retail?.cart?.step ?? null;
+    const before = step
+      ? (history.findLast((turn) => turn.role === 'agent')?.payload as { language?: string } | null)
+          ?.language
+      : undefined;
+    const keep =
+      before && isLang(before) && (DETAIL_STEPS.has(step ?? '') || !languageOf(input.text))
+        ? before
+        : null;
+    const lang =
+      keep ??
+      replyLanguage(
+        input.text,
+        history.filter((turn) => turn.role === 'guest').map((turn) => turn.text ?? ''),
+      );
     const answer = await this.decide(input, conversation, history, lang);
     const needsHuman = Boolean(answer.handoff);
     const handoffReason = answer.handoff ? retailHandoffReason(answer.handoff) : null;
@@ -146,10 +188,18 @@ export class RetailTurnService {
     });
     await this.conversations.appendTurn(conversation.id, turn);
 
-    if (answer.memory) {
+    // "Which product?" is about the next message only; anything else moves on.
+    const asked = conversation.retail?.askedProductAt;
+    const memory =
+      answer.memory && 'askedProductAt' in answer.memory
+        ? answer.memory
+        : answer.memory || asked
+          ? { ...answer.memory, askedProductAt: null }
+          : null;
+    if (memory) {
       await this.conversations.setRetailState(conversation.id, {
         ...(conversation.retail ?? EMPTY_STATE),
-        ...answer.memory,
+        ...memory,
       });
     }
     if (answer.ownerAttention) {
@@ -223,6 +273,25 @@ export class RetailTurnService {
     );
 
     // 1. Things only a person can settle.
+    if (asked.handoff && asked.handoff !== 'wants_to_order')
+      return this.handOver(shop, asked.handoff, lang);
+
+    // An order being taken, or starting.
+    if (this.orders) {
+      const step = orderTurn({
+        text: input.text,
+        cart: conversation.retail?.cart ?? null,
+        product: named ?? carried,
+        named,
+        catalogue,
+        wantsToOrder: asked.handoff === 'wants_to_order',
+        policy: orderPolicyOf(shop),
+        phone: conversation.channel === 'whatsapp' ? conversation.channelUserId : null,
+        shop: shop.name,
+        lang,
+      });
+      if (step) return this.ordering(shop, conversation, step, catalogue, lang);
+    }
     if (asked.handoff) return this.handOver(shop, asked.handoff, lang);
 
     // 2. Bargaining: the price is fixed once, then it is the owner's call.
@@ -248,7 +317,7 @@ export class RetailTurnService {
       };
     }
     if (!match.products.length && !shared && !asked.policy && !input.attachment) {
-      const found = browse(input.text, catalogue, carried, memory.search);
+      const found = await this.browse(shop.id, input.text, catalogue, carried, memory.search);
       if (found) return this.found(shop, found, lang);
     }
 
@@ -297,14 +366,102 @@ export class RetailTurnService {
     }
 
     // 6. The shop's own information.
-    const answer = await this.fromShopInfo(input, product, history, lang, asked.shopQuestion);
+    const info = await this.fromShopInfo(input, product, history, lang, asked.shopQuestion);
+    // "SAR-112 evlo? COD irukka?": the price is product data, so it is said
+    // here; the model, which never states prices, answers the rest.
+    const answer =
+      named && asked.mentionsPrice && asked.policy && !isSoldOut(named)
+        ? { ...info, reply: `${priceLine(named, lang)}\n${info.reply}` }
+        : info;
     return named ? { ...answer, memory: aboutProduct(named) } : answer;
+  }
+
+  /** A step of the order; on Send, the order goes to the shop. */
+  private async ordering(
+    shop: Hotel,
+    conversation: Conversation,
+    step: OrderReply,
+    catalogue: CatalogueProduct[],
+    lang: Lang,
+  ): Promise<Answer> {
+    const options = (buttons: OrderReply['buttons']) =>
+      buttons.map((button) => ({ title: button.title, value: button.value, description: null }));
+    if (!step.send || !step.cart || !this.orders) {
+      return {
+        reply: step.reply,
+        intent: 'booking',
+        options: options(step.buttons),
+        memory: { cart: step.cart, ...NO_SEARCH },
+      };
+    }
+    const t = orderText(lang);
+    const sent = await this.orders.send({
+      shop,
+      cart: step.cart,
+      catalogue,
+      conversationId: conversation.id,
+      channel: conversation.channel,
+      language: lang,
+      key: `${conversation.id}:${new Date(step.cart.updatedAt).getTime()}`,
+    });
+    if (sent.ok) {
+      return {
+        reply: t.sent(sent.order.code, shop.name, orderPolicyOf(shop).holdHours),
+        intent: 'booking',
+        memory: { cart: null },
+      };
+    }
+    // Something sold out since it was added: say what, keep the rest.
+    const gone = sent.gone.map((item) =>
+      t.gone(`${item.name} (${[item.colour, item.size].filter(Boolean).join(' / ')})`),
+    );
+    if (!sent.kept.length) {
+      return { reply: [...gone, t.empty()].join('\n'), intent: 'booking', memory: { cart: null } };
+    }
+    const cart = { ...step.cart, items: sent.kept, step: 'more', updatedAt: new Date() };
+    return {
+      reply: [...gone, itemLines(sent.kept), t.subtotal(rupees(subtotal(sent.kept)))].join('\n'),
+      intent: 'booking',
+      options: options([
+        { title: t.buttons.checkout, value: 'Checkout' },
+        { title: t.buttons.addMore, value: 'Add more' },
+        { title: t.buttons.cancel, value: 'Cancel order' },
+      ]),
+      memory: { cart },
+    };
+  }
+
+  /** By words, and again with meaning when the words leave room for it. */
+  private async browse(
+    shopId: string,
+    text: string,
+    catalogue: CatalogueProduct[],
+    current: CatalogueProduct | null,
+    search: string | null,
+  ): Promise<Found | null> {
+    const found = browse(text, catalogue, current, search);
+    if (!this.search || !found?.open || found.items.length < 2) return found;
+    // A narrowed search is about all it was found with.
+    const query = found.search.split('\n').join('. ');
+    const meaning = await this.search.meaning(shopId, query, catalogue);
+    return meaning ? (browse(text, catalogue, current, search, meaning) ?? found) : found;
   }
 
   /** Products that fit a description; a single one is shown in full. */
   private async found(shop: Hotel, found: Found, lang: Lang): Promise<Answer> {
     const t = say(lang);
-    const { items, exact, soldOut, unsure, colour, size, search } = found;
+    const { items, exact, soldOut, unsure, colour, size, search, missing } = found;
+    if (missing) {
+      return {
+        reply: nothingLine(missing, lang),
+        intent: 'other',
+        // Narrowing on from a budget or size that had nothing is still this search.
+        memory:
+          missing.rule === 'budget' || missing.rule === 'size'
+            ? { productId: null, productAt: null, search, searchAt: new Date() }
+            : { productId: null, productAt: null },
+      };
+    }
     if (exact && items.length === 1) {
       const [product] = items;
       const answer = colour || size ? stockLine(product, { colour, size }, lang) : '';
@@ -399,6 +556,15 @@ export class RetailTurnService {
       .filter(Boolean)
       .join('\n\n');
     const buttons = [
+      ...(this.orders && product.variants.some(isAvailable)
+        ? [
+            {
+              id: productChoiceId('order', product.code),
+              title: orderText(lang).buttons.order,
+              value: `Order ${product.code}`,
+            },
+          ]
+        : []),
       {
         id: productChoiceId('sizes', product.code),
         title: t.sizesButton,
@@ -596,6 +762,9 @@ export class RetailTurnService {
 
 type StoredTurn = Conversation['messages'][number];
 
+/** Order questions whose answers are details, not words. */
+const DETAIL_STEPS = new Set(['name', 'phone', 'address', 'pin']);
+
 export const EMPTY_STATE: RetailState = {
   productId: null,
   productAt: null,
@@ -603,6 +772,7 @@ export const EMPTY_STATE: RetailState = {
   fixedPriceAt: null,
   search: null,
   searchAt: null,
+  cart: null,
 };
 
 const NO_SEARCH = { search: null, searchAt: null } satisfies Partial<RetailState>;
@@ -623,7 +793,10 @@ function remember(conversation: Conversation, catalogue: CatalogueProduct[]): Me
   return {
     product:
       (recent(state?.productAt) && catalogue.find((item) => item.id === state?.productId)) || null,
-    askedProduct: recent(state?.askedProductAt),
+    // Asked before the owner stepped in: the owner has answered since.
+    askedProduct:
+      recent(state?.askedProductAt) &&
+      (state?.askedProductAt?.getTime() ?? 0) >= (conversation.handoff?.resumedAt?.getTime() ?? 0),
     fixedPriceSaid: recent(state?.fixedPriceAt),
     search: (recent(state?.searchAt) && state?.search) || null,
   };

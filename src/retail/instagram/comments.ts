@@ -49,9 +49,9 @@ export function commentAsks(text: string | null | undefined): Understood | null 
 }
 
 const INVITE: Record<Lang, string> = {
-  en: 'Reply here with your size to order, or ask me anything.',
-  hinglish: 'Order ke liye apna size yahin bhejiye, ya kuch bhi poochiye.',
-  tanglish: 'Order panna unga size inga anuppunga, illa edhu venumnalum kelunga.',
+  en: 'Reply "order" to buy it, or ask me anything.',
+  hinglish: 'Kharidne ke liye "order" likhiye, ya kuch bhi poochiye.',
+  tanglish: 'Vaanganumna "order" nu anuppunga, illa edhu venumnalum kelunga.',
 };
 
 const PUBLIC: Record<Lang, string> = {

@@ -371,6 +371,28 @@ void test('instagram: a shared post or reel keeps its id; a plain share and an e
   assert.equal(instagramToInboundTurn(instagramInboundJobSchema.parse(job)).sharedPostId, '1801');
 });
 
+void test('instagram: the card Instagram makes from a typed phone number is not a message', () => {
+  // The number itself arrives as its own text message; answering the card
+  // too would say "can't tell which product" in the middle of an order.
+  const parsed = parseInstagramWebhook({
+    object: 'instagram',
+    entry: [
+      {
+        id: ACCOUNT,
+        messaging: [
+          {
+            sender: { id: '555' },
+            recipient: { id: ACCOUNT },
+            timestamp: 1_765_000_000_000,
+            message: { mid: 'm2', attachments: [{ type: 'template', payload: {} }] },
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(parsed.messages.length, 0);
+});
+
 void test('instagram: only the stored fields reach the database', () => {
   const post = {
     mediaId: '1',

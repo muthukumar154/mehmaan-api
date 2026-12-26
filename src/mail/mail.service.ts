@@ -9,6 +9,7 @@ import type { EmailOutbox, Hotel, Inquiry } from '../generated/prisma-mongo';
 import { ConfigService } from '../config/config.service';
 import { EmailOutboxRepository } from '../prisma/mongo/repositories/outbox.repository';
 import { renderInquiryEmail, inquiryEmailSchema, type InquiryEmailData } from './inquiry-email';
+import { orderEmailSchema, renderOrderEmail, type OrderEmailData } from './order-email';
 
 /**
  * Front-desk email, queued through `email_outbox`.
@@ -102,6 +103,34 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     });
   }
 
+  /** Tells the shop about an order request, once per order and kind. Null without a shop email. */
+  async notifyOrder(input: {
+    hotel: Hotel;
+    orderId: string;
+    data: Omit<OrderEmailData, 'shopName' | 'ordersUrl'>;
+  }): Promise<EmailOutbox | null> {
+    const to = [input.hotel.contact?.email?.trim()].filter((value): value is string =>
+      Boolean(value),
+    );
+    if (!to.length) {
+      this.logger.warn(`Shop ${input.hotel.slug} has no contact email; order not emailed.`);
+      return null;
+    }
+    const data: OrderEmailData = {
+      ...input.data,
+      shopName: input.hotel.name,
+      ordersUrl: `${this.config.webBaseUrl.replace(/\/+$/, '')}/orders`,
+    };
+    return this.outbox.enqueue({
+      hotelId: input.hotel.id,
+      to,
+      subject: renderOrderEmail(data).subject,
+      templateId: `order-${data.kind}`,
+      payload: data,
+      idempotencyKey: `order-${data.kind}:${input.orderId}`,
+    });
+  }
+
   /** Sends due rows. Exposed so an eval or an ops script can drive it directly. */
   async drain(): Promise<void> {
     if (this.busy || !this.config.isSmtpConfigured) return;
@@ -128,7 +157,10 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
   }
 
   private async send(email: EmailOutbox): Promise<void> {
-    const parsed = inquiryEmailSchema.safeParse(email.payload);
+    const isOrder = email.templateId.startsWith('order-');
+    const parsed = isOrder
+      ? orderEmailSchema.safeParse(email.payload)
+      : inquiryEmailSchema.safeParse(email.payload);
     if (!parsed.success) {
       await this.outbox.markFailed({
         id: email.id,
@@ -141,9 +173,10 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     }
 
     try {
-      const rendered =
-        email.templateId === 'inquiry-ready'
-          ? renderInquiryEmail(parsed.data)
+      const rendered = isOrder
+        ? renderOrderEmail(parsed.data as OrderEmailData)
+        : email.templateId === 'inquiry-ready'
+          ? renderInquiryEmail(parsed.data as InquiryEmailData)
           : { subject: email.subject, text: '', html: '' };
 
       await this.transport().sendMail({

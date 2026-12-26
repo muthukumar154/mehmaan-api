@@ -232,15 +232,15 @@ type HotelChannel {
 }
 
 model Hotel {
-  id             String @id @map("_id")
-  organizationId String @unique
-  slug           String @unique
+  id             String  @id @map("_id")
+  organizationId String  @unique
+  slug           String  @unique
   name           String
   /// hotel | retail. Missing means hotel, so existing documents need no
   /// backfill. Read it through industryOf(), never directly.
   industry       String?
-  timezone       String @default("Asia/Kolkata")
-  status         String @default("active")
+  timezone       String  @default("Asia/Kolkata")
+  status         String  @default("active")
 
   address       HotelAddress?
   contact       HotelContact?
@@ -249,6 +249,8 @@ model Hotel {
   channel       HotelChannel
   agent         HotelAgent?
   bookingPolicy HotelBookingPolicy?
+  /// Shops only: how orders are taken and paid.
+  orderPolicy   ShopOrderPolicy?
 
   kbVersion      Int       @default(0)
   lastIngestedAt DateTime?
@@ -305,7 +307,7 @@ type ConversationHandoff {
   requestedAt DateTime?
   reason      String?
   /// When staff handed the chat back to the assistant.
-  resumedAt DateTime?
+  resumedAt   DateTime?
 }
 
 type ConversationStay {
@@ -337,6 +339,24 @@ type RetailState {
   /// "under 1000" narrows it.
   search         String?
   searchAt       DateTime?
+  /// The order being collected in the chat, before it is sent to the shop.
+  cart           OrderCart?
+}
+
+/// An order still being put together in the chat.
+type OrderCart {
+  items      OrderItem[]
+  /// What the assistant asked last: item | more | fulfilment | name | phone | address | pin | review
+  step       String
+  /// The product whose size or colour is being asked for, at the "item" step.
+  productId  String?
+  /// Chosen so far for that product.
+  size       String?
+  colour     String?
+  quantity   Int            @default(1)
+  fulfilment String?
+  customer   OrderCustomer?
+  updatedAt  DateTime
 }
 
 type OwnerAttention {
@@ -350,12 +370,12 @@ model Conversation {
   channel       String @default("whatsapp")
   channelUserId String
 
-  contact ConversationContact
-  status  String               @default("active")
-  handoff ConversationHandoff?
-  context ConversationContext?
+  contact        ConversationContact
+  status         String               @default("active")
+  handoff        ConversationHandoff?
+  context        ConversationContext?
   /// Shops only: what the assistant remembers between messages.
-  retail  RetailState?
+  retail         RetailState?
   /// Shops only: a question the assistant could not answer. Unlike `handoff`
   /// it does not stop the assistant.
   ownerAttention OwnerAttention?
@@ -1028,4 +1048,110 @@ model AiUsage {
   count Int    @default(0)
 
   @@map("ai_usage")
+}
+
+/// A product's text as a vector, for search by meaning. Its own collection so
+/// reading products stays light. `id` is the product's id.
+model ProductVector {
+  id        String   @id @map("_id")
+  hotelId   String
+  /// The embedding model; a vector from another model is never compared.
+  model     String
+  /// Of the text that was embedded: a product whose text changed is embedded again.
+  textHash  String
+  vector    Float[]
+  updatedAt DateTime @updatedAt
+
+  @@index([hotelId])
+  @@map("product_vectors")
+}
+
+// ── Retail: orders ───────────────────────────────────────────────────────
+
+/// How a shop takes orders. Missing means the defaults below.
+type ShopOrderPolicy {
+  /// Sent to the customer when an order is confirmed. The app never checks payments.
+  upiId            String?
+  upiName          String?
+  holdHours        Int     @default(12)
+  remindAfterHours Int     @default(2)
+  delivery         Boolean @default(true)
+  pickup           Boolean @default(false)
+  pickupAddress    String?
+}
+
+type OrderCustomer {
+  name    String?
+  phone   String?
+  address String?
+  pin     String?
+}
+
+/// One line of an order, as it was when the customer ordered it.
+type OrderItem {
+  productId         String
+  variantId         String
+  code              String
+  name              String
+  colour            String @default("")
+  size              String
+  quantity          Int
+  /// Paise, each.
+  unitPrice         Int
+  /// What the shop confirmed; null until then. 0 means taken out.
+  confirmedQuantity Int?
+}
+
+/// requested → confirmed | rejected | expired | cancelled; confirmed → completed | cancelled.
+model Order {
+  id             String        @id @map("_id")
+  hotelId        String
+  /// ORD-1001, per shop.
+  code           String
+  /// The number in the code, to find the next one.
+  number         Int           @default(0)
+  status         String        @default("requested")
+  conversationId String?
+  channel        String
+  customer       OrderCustomer
+  /// delivery | pickup
+  fulfilment     String
+  /// The customer's language, for what they are told later: en | hinglish | tanglish
+  language       String        @default("en")
+  items          OrderItem[]
+  /// Paise. Subtotal of what was asked for, then of what was confirmed.
+  subtotal       Int
+  deliveryCharge Int?
+  total          Int
+  holdExpiresAt  DateTime
+  remindedAt     DateTime?
+  paidAt         DateTime?
+  decidedBy      String?
+  decisionNote   String?
+  decidedAt      DateTime?
+  idempotencyKey String
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  @@unique([hotelId, code])
+  @@unique([hotelId, idempotencyKey])
+  @@index([hotelId, number])
+  @@index([hotelId, status, createdAt])
+  @@index([status, holdExpiresAt])
+  @@map("orders")
+}
+
+model OrderEvent {
+  id         String   @id @map("_id")
+  hotelId    String
+  orderId    String
+  fromStatus String?
+  toStatus   String
+  actorType  String   @default("system") // system | customer | staff
+  actorId    String?
+  note       String?
+  createdAt  DateTime @default(now())
+
+  @@index([orderId, createdAt])
+  @@map("order_events")
 }

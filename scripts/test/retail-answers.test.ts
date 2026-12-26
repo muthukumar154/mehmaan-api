@@ -48,9 +48,14 @@ for (const { say, after = [], expect, has = [], not = [] } of SHOP_MESSAGES) {
 
     for (const pattern of has) assert.match(text, pattern);
     for (const pattern of not) assert.doesNotMatch(text, pattern);
-    // Price safety: only prices the shop saved.
+    // Price safety: only prices the shop saved, or the customer's own budget.
+    const theirs = (say.match(/\d[\d,]*/g) ?? []).map((amount) => amount.replace(/,/g, ''));
     for (const amount of text.match(/₹[\d,.]*\d/g) ?? []) {
-      assert.ok(['₹1,450', '₹1,299', '₹4,500'].includes(amount), `${amount} is a saved price`);
+      assert.ok(
+        ['₹1,450', '₹1,299', '₹4,500'].includes(amount) ||
+          theirs.includes(amount.replace(/[₹,]/g, '')),
+        `${amount} is a saved price`,
+      );
     }
   });
 }
@@ -499,7 +504,8 @@ void test('the newest colour, size and budget replace the earlier ones', async (
 
 void test('what is not a wish about the list is not taken for one', async () => {
   const { flow, says } = await kurtiShop();
-  assert.match(await says('under 1000'), /check/, 'no list yet');
+  // Before any list, a budget is a search of the whole shop.
+  assert.equal(codesIn(await says('under 1000')), 'KUR-103 KUR-104 KUR-106');
   await says('Show me kurtis');
   assert.match(await says('price?'), ASKS);
   // Still the same list after that.
@@ -702,4 +708,20 @@ void test('a shared post of a hidden product: the owner is told to show it', asy
   await flow.send(null, { ...SHARED, sharedPostId: '18000000000000009' });
   assert.doesNotMatch(lastReply(flow).text, /₹|Anarkali/);
   assert.match(flow.attention[0], /hidden.*Show to customers/);
+});
+
+void test('a product question asked before the owner stepped in is not held against the customer', async () => {
+  const { flow } = await sampleShop();
+  await flow.send('price?');
+  await flow.send('how much?');
+  assert.deepEqual(flow.handoffs, ['retail_product_unclear']);
+  // The owner answers and turns the assistant back on.
+  Object.assign(flow.conversation, {
+    botPaused: false,
+    status: 'open',
+    handoff: { reason: 'retail_product_unclear', resumedAt: new Date(Date.now() + 1000) },
+  });
+  await flow.send('price?');
+  assert.match(lastReply(flow).text, ASKS);
+  assert.deepEqual(flow.handoffs, ['retail_product_unclear']);
 });

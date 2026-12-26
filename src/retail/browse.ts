@@ -1,3 +1,4 @@
+import type { Meaning } from './product-search';
 import { phrase } from './product-match';
 import { codeKeyOf, isAvailable } from './products/product-types';
 import { readAttributes, type CatalogueProduct } from './products/products.service';
@@ -5,10 +6,33 @@ import { inColour } from './replies';
 import { isKnownWord, isProductNoun, understand, type Understood } from './understand';
 
 /**
- * "Show me red kurtis", "cotton shirt under 1000": finding the products a
- * customer describes without naming one. Only the shop's own words are
- * searched, and only products in stock are offered. Pure.
+ * "Show me red kurtis", "cotton shirt under 1000", "something for a wedding":
+ * finding the products a customer describes without naming one. Only
+ * products in stock are offered. Pure.
+ *
+ * Type, who it is for, size and budget are never relaxed: when nothing fits
+ * one of them, `missing` says which, and nothing is shown. Words, occasion and
+ * colour only rank, colour giving way first: the customer is told when
+ * nothing fits them all.
  */
+
+/** Why nothing is shown. `what` is the kind asked for ("kurtis"), null for the whole shop. */
+export type Missing =
+  | { rule: 'type'; what: string; soldOut: boolean }
+  | { rule: 'wearer'; what: string | null; wearer: string }
+  | {
+      rule: 'size';
+      what: string | null;
+      size: string;
+      colour: string | null;
+      /** Sizes in stock, of that kind. */
+      sizes: string[];
+      /** The one product made in that size, when none is left. */
+      soldOut: CatalogueProduct | null;
+    }
+  /** `budget` in rupees, `from` in paise. */
+  | { rule: 'budget'; what: string | null; budget: number; from: number };
+
 export interface Found {
   /** Best first. */
   items: CatalogueProduct[];
@@ -22,6 +46,10 @@ export interface Found {
   size: string | null;
   /** What this was found with: pass it on with the next message. */
   search: string;
+  /** Set when nothing is shown. */
+  missing: Missing | null;
+  /** Described in words that a search by meaning can rank better. */
+  open: boolean;
 }
 
 /** Other names for the same thing, after `root`. */
@@ -39,6 +67,7 @@ const SAME: Record<string, string> = {
   nightdress: 'nighty',
   nightie: 'nighty',
   chappal: 'slipper',
+  shoe: 'footwear',
 };
 
 /** Who it is for: a group of types, or one type. */
@@ -57,6 +86,25 @@ const WEARERS: Record<string, string> = {
 
 /** In product details, but they describe nothing a customer searches for. */
 const EMPTY = new Set('all over out two three six included not only with and length'.split(' '));
+
+/** Shopping for someone else: who wears it. */
+const RELATIONS: Record<string, string> = {
+  mom: 'Women',
+  mother: 'Women',
+  amma: 'Women',
+  wife: 'Women',
+  husband: 'Men',
+  dad: 'Men',
+  father: 'Men',
+  appa: 'Men',
+};
+
+/** Shopping without naming a product. */
+const SHOPPING =
+  / (show|dikhao|dikhaiye|kaattunga|kattunga|kaatunga|want|need|looking|chahiye|venum|vendum|wear|latest|arrivals) /;
+/** The same, clear enough to mean other products while one is open. */
+const BROWSING =
+  / (suggest\w*|recommend\w*|gifts?|present|something|anything|options|collection|kuch|edhavadhu|ethavathu|outfits?) /;
 
 /** Always plural, so "jeans price?" may still be about one pair. */
 const PAIRED = new Set(
@@ -136,7 +184,7 @@ function entryOf(product: CatalogueProduct): Entry {
   const onlyKind = !rest.length;
   const otherKind = details.item || rest.some((word) => isProductNoun(word) && is.has(word));
   if (onlyKind || !otherKind) is.add(kind);
-  const all = roots([product.name, ...Object.values(details)].join(' '));
+  const all = roots([product.name, product.description ?? '', ...Object.values(details)].join(' '));
   return {
     product,
     is,
@@ -179,6 +227,8 @@ export function browse(
   catalogue: CatalogueProduct[],
   current: CatalogueProduct | null,
   search: string | null = null,
+  /** From a search by meaning; without it, words alone rank. */
+  meaning: Meaning | null = null,
 ): Found | null {
   const said = normal(text);
   const entries = catalogue.map(entryOf);
@@ -197,36 +247,97 @@ export function browse(
     (!isKnownWord(word) && word.length > 2 && (ends.has(root(word)) || own.has(root(word))));
 
   // Newest first: "blue" and then "red" means red.
-  const narrows = !current && search !== null && !wordsOf(text).some(isNoun);
+  // "Gift for amma" after a list starts a new search; "under 1000" narrows it.
+  const narrows =
+    !current && search !== null && !wordsOf(text).some(isNoun) && !BROWSING.test(said);
   const texts = narrows ? [text, ...search.split('\n').reverse()] : [text];
   const tokens = texts.flatMap(wordsOf);
   const nounWords = tokens.filter(isNoun);
   const nouns = [...new Set(nounWords.map(root))];
-  if (!nouns.length) return null;
+  const plain = texts.map((line) => understand(line));
+  const lines = texts.map(normal);
+  const wearer =
+    tokens.map((word) => WEARERS[word]).find(Boolean) ??
+    tokens.map((word) => RELATIONS[word]).find(Boolean);
+  // The newest message that names an occasion.
+  const occasions = plain.find((line) => line.occasions.length)?.occasions ?? [];
+  // "Something for a wedding", "gift for amma", "under 1000": the whole shop.
+  const wholeShop =
+    !nouns.length &&
+    (current
+      ? !THIS_ONE.test(said) && (BROWSING.test(said) || plain[0].budget !== null)
+      : occasions.length > 0 ||
+        wearer !== undefined ||
+        plain.some((line) => line.budget !== null) ||
+        lines.some((line) => BROWSING.test(line)) ||
+        (SHOPPING.test(said) && !plain[0].price));
+  if (!nouns.length && !wholeShop) return null;
 
-  const named = entries.filter(({ is }) => nouns.some((noun) => is.has(noun)));
-  const full = named.filter(({ all }) => nouns.every((noun) => all.has(noun)));
-  const kind = [
-    full,
-    named,
-    entries.filter(({ label }) => nouns.some((noun) => label.has(noun))),
-  ].find((list) => list.length);
-  if (!kind) return null;
+  const nothing = (missing: Missing): Found => ({
+    items: [],
+    exact: false,
+    soldOut: null,
+    unsure: false,
+    colour: null,
+    size: null,
+    search: remembered(narrows ? search : null, text),
+    missing,
+    open: false,
+  });
 
-  const wearer = tokens.map((word) => WEARERS[word]).find(Boolean);
-  const candidates = kind
-    .filter(
-      ({ product: { typeInfo } }) => !wearer || typeInfo.group === wearer || typeInfo.id === wearer,
-    )
-    .filter(({ product }) => product.variants.some(isAvailable));
-  if (!candidates.length) return null;
+  // "Festival ku dress venum": a dress is anything to wear, when no dress is left.
+  const loose =
+    !current &&
+    nouns.length > 0 &&
+    nouns.every((noun) => LOOSE.has(noun)) &&
+    !entries.some(
+      ({ is, product }) => nouns.some((noun) => is.has(noun)) && product.variants.some(isAvailable),
+    );
+  const what = nounWords.length && !loose ? plural(root(nounWords[0])) : null;
+  let kind = entries;
+  if (nouns.length && !loose) {
+    const named = entries.filter(({ is }) => nouns.some((noun) => is.has(noun)));
+    const full = named.filter(({ all }) => nouns.every((noun) => all.has(noun)));
+    const found = [
+      full,
+      named,
+      entries.filter(({ label }) => nouns.some((noun) => label.has(noun))),
+    ].find((list) => list.length);
+    if (!found) {
+      // "Shirts?" in a shop of sarees deserves a plain no.
+      const typed = nounWords.find((word) => isProductNoun(word) && !LOOSE.has(root(word)));
+      const looking =
+        plain[0].unknown.length === 0 || SHOPPING.test(said) || plain[0].price || plain[0].stock;
+      if (current || narrows || !typed || !looking) return null;
+      return nothing({ rule: 'type', what: plural(root(typed)), soldOut: false });
+    }
+    kind = found;
+  }
+
+  const forWearer = kind.filter(({ product }) => fitsWearer(product, wearer));
+  if (!forWearer.length) {
+    return current ? null : nothing({ rule: 'wearer', what, wearer: wearer as string });
+  }
+  const candidates = forWearer.filter(({ product }) => product.variants.some(isAvailable));
+  if (!candidates.length) {
+    return current || !what ? null : nothing({ rule: 'type', what, soldOut: true });
+  }
 
   const variants = candidates.flatMap(({ product }) => product.variants);
   const knownSizes = [...new Set(variants.map((variant) => variant.size))];
   const knownColours = [...new Set(variants.map((variant) => variant.colour))];
   const asked = texts.map((line) => understand(line, knownSizes, [], knownColours));
   const colour = firstOf(asked.map((line) => line.colour));
-  const size = firstOf(asked.map((line) => line.size));
+  const sizeLine = asked.find((line) => line.size !== null);
+  // "Small bag": a size in words is a size only for what is made in it.
+  const size =
+    sizeLine?.size &&
+    !(
+      sizeLine.sizeInWords &&
+      !candidates.some(({ product }) => variantsIn(product, null, sizeLine.size).length)
+    )
+      ? sizeLine.size
+      : null;
   const budget = firstOf(
     asked.map((line, index) => line.budget ?? (narrows ? bareAmount(texts[index]) : null)),
   );
@@ -235,7 +346,7 @@ export function browse(
   const described = (word: string) =>
     word.length > 2 && !EMPTY.has(word) && vocabulary.has(root(word));
   const extraOf = ({ unknown }: Understood) =>
-    unknown.filter((word) => !nouns.includes(root(word)) && !WEARERS[word]);
+    unknown.filter((word) => !nouns.includes(root(word)) && !WEARERS[word] && !RELATIONS[word]);
   const extra = [...new Set(asked.flatMap(extraOf))];
 
   if (narrows) {
@@ -247,14 +358,15 @@ export function browse(
       latest.colour !== null ||
       latest.size !== null ||
       latest.budget !== null ||
+      latest.occasions.length > 0 ||
       bareAmount(text) !== null ||
       details.length > 0 ||
-      wordsOf(text).some((word) => WEARERS[word]);
+      wordsOf(text).some((word) => WEARERS[word] || RELATIONS[word]);
     // "Does the blue one have pockets?" is a question, not a wish.
     if (!wish || !details.every(described)) return null;
   }
 
-  if (current) {
+  if (current && nouns.length) {
     if (THIS_ONE.test(said)) return null;
     const plural = nounWords.some(
       (word) => word.endsWith('s') && root(word) !== word && !PAIRED.has(root(word)),
@@ -280,32 +392,79 @@ export function browse(
     if (!others && !anotherKind && !notThisOne && budget === null) return null;
   }
 
-  const wishes: Array<(entry: Entry) => boolean> = extra.filter(described).map(
+  // Never relaxed: the size, then the budget.
+  const sized = size
+    ? candidates.filter(({ product }) => hasVariant(product, null, size))
+    : candidates;
+  if (size && !sized.length) {
+    const inColour = candidates.filter(
+      ({ product }) => variantsIn(product, colour, size).length > 0,
+    );
+    const made = inColour.length
+      ? inColour
+      : candidates.filter(({ product }) => variantsIn(product, null, size).length > 0);
+    return nothing({
+      rule: 'size',
+      what,
+      size,
+      colour: inColour.length ? colour : null,
+      sizes: sizesOf(candidates.map(({ product }) => product)),
+      soldOut: made.length === 1 ? made[0].product : null,
+    });
+  }
+  const affordable = (list: Entry[]) =>
+    budget === null ? list : list.filter(({ product }) => price(product) <= budget * 100);
+  const pool = affordable(sized);
+  if (budget !== null && !pool.length) {
+    const from = Math.min(...sized.map(({ product }) => price(product)));
+    return nothing({ rule: 'budget', what, budget, from });
+  }
+
+  // Ranked by words, then occasion, then colour: colour gives way first.
+  const wishes = extra.filter(described).map(
     (word) =>
-      ({ all }) =>
+      ({ all }: Entry) =>
         all.has(root(word)),
   );
-  if (colour || size) wishes.push(({ product }) => hasVariant(product, colour, size));
-  if (budget !== null) wishes.push(({ product }) => price(product) <= budget * 100);
+  const score = (entry: Entry) => ({
+    entry,
+    met: wishes.filter((wish) => wish(entry)).length,
+    occasion: occasionScore(entry.product, occasions),
+    colour: !colour || hasVariant(entry.product, colour, size) ? 1 : 0,
+    // A saree before a "Half Saree Set", a kurti before a girl's kurti.
+    main: nouns.some((noun) => entry.label.has(noun)) && !entry.hardly ? 1 : 0,
+    meaning: meaning?.scores.get(entry.product.id) ?? null,
+  });
+  type Scored = ReturnType<typeof score>;
+  const tier = (a: Scored, b: Scored) =>
+    b.met - a.met || b.occasion - a.occasion || b.colour - a.colour || b.main - a.main;
+  const fits = (item: Scored) =>
+    item.met === wishes.length && item.occasion > 0 && item.colour === 1;
 
-  const ranked = candidates
-    .map((entry) => ({
-      entry,
-      met: wishes.filter((wish) => wish(entry)).length,
-      // A saree before a "Half Saree Set", a kurti before a girl's kurti.
-      main: nouns.some((noun) => entry.label.has(noun)) && !entry.hardly ? 1 : 0,
-    }))
-    .sort((a, b) => b.met - a.met || b.main - a.main);
-  const exact = ranked.filter(({ met }) => met === wishes.length);
-  // Everything fits except that this colour or size is gone.
+  let scored = pool.map(score);
+  // Across the whole shop, only what is like the message, if anything is.
+  if (!nouns.length && meaning) {
+    const close = scored.filter(
+      (item) => item.met > 0 || item.occasion === 2 || (item.meaning ?? -1) >= meaning.floor,
+    );
+    if (close.length) scored = close;
+  }
+  // Words decide first; among products the words cannot tell apart, meaning
+  // does. Their order within a tie is only the catalogue's, so it is not mixed in.
+  const ranked = [...scored].sort((a, b) => tier(a, b) || (b.meaning ?? -1) - (a.meaning ?? -1));
+  const exact = ranked.filter(fits);
+  // Everything fits except that this colour is gone in that size.
   const soldOut =
-    !exact.length && (colour || size)
-      ? (ranked.find(
-          ({ entry: { product }, met }) =>
-            met === wishes.length - 1 &&
-            !hasVariant(product, colour, size) &&
-            variantsIn(product, colour, size).length > 0,
-        )?.entry.product ?? null)
+    !exact.length && colour
+      ? (affordable(candidates)
+          .map(score)
+          .find(
+            (item) =>
+              item.met === wishes.length &&
+              item.occasion > 0 &&
+              !hasVariant(item.entry.product, colour, size) &&
+              variantsIn(item.entry.product, colour, size).length > 0,
+          )?.entry.product ?? null)
       : null;
   // The shop never wrote some colours down, so "we have none" may be untrue.
   const unsure =
@@ -323,7 +482,50 @@ export function browse(
     colour,
     size,
     search: remembered(narrows ? search : null, text),
+    missing: null,
+    open: !nouns.length || extra.length > 0 || occasions.length > 0,
   };
+}
+
+const GROUPS = new Set(['Men', 'Women', 'Kids']);
+
+/** Bags and jewellery are for anyone. */
+function fitsWearer(product: CatalogueProduct, wearer: string | undefined): boolean {
+  if (!wearer) return true;
+  const { group, id } = product.typeInfo;
+  return group === wearer || id === wearer || !group || !GROUPS.has(group);
+}
+
+/** 2 when made for it, 1 when nobody wrote down what it is for, 0 when made for something else. */
+function occasionScore(product: CatalogueProduct, occasions: string[]): number {
+  if (!occasions.length) return 1;
+  const own = readAttributes(product.attributes).occasion?.toLowerCase();
+  if (!own) return 1;
+  return occasions.some((occasion) => own.includes(occasion.toLowerCase())) ? 2 : 0;
+}
+
+const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', 'XXXL'];
+
+/** Sizes in stock, smallest first. */
+export function sizesOf(products: CatalogueProduct[]): string[] {
+  const sizes = [
+    ...new Set(
+      products.flatMap(({ variants }) => variants.filter(isAvailable).map(({ size }) => size)),
+    ),
+  ].filter(Boolean);
+  const rank = (size: string) => {
+    const index = SIZE_ORDER.indexOf(size.toUpperCase());
+    if (index >= 0) return index;
+    const number = Number.parseFloat(size);
+    return Number.isNaN(number) ? 1_000 : 100 + number;
+  };
+  return sizes.sort((a, b) => rank(a) - rank(b));
+}
+
+/** "kurti" → "kurtis", "dress" → "dresses". */
+function plural(word: string): string {
+  if (word.endsWith('ss')) return `${word}es`;
+  return word.endsWith('s') ? word : `${word}s`;
 }
 
 /** The first message names the product, so it is always kept. */

@@ -114,6 +114,44 @@ const RAW_INDEXES: RawIndex[] = [
     key: { hotelId: 1 },
   },
   {
+    collection: 'product_vectors',
+    name: 'product_vectors_hotelId_idx',
+    key: { hotelId: 1 },
+  },
+  // Retail orders.
+  {
+    collection: 'orders',
+    name: 'orders_hotelId_code_key',
+    key: { hotelId: 1, code: 1 },
+    unique: true,
+  },
+  {
+    collection: 'orders',
+    name: 'orders_hotelId_idempotencyKey_key',
+    key: { hotelId: 1, idempotencyKey: 1 },
+    unique: true,
+  },
+  {
+    collection: 'orders',
+    name: 'orders_hotelId_number_idx',
+    key: { hotelId: 1, number: 1 },
+  },
+  {
+    collection: 'orders',
+    name: 'orders_hotelId_status_createdAt_idx',
+    key: { hotelId: 1, status: 1, createdAt: 1 },
+  },
+  {
+    collection: 'orders',
+    name: 'orders_status_holdExpiresAt_idx',
+    key: { status: 1, holdExpiresAt: 1 },
+  },
+  {
+    collection: 'order_events',
+    name: 'order_events_orderId_createdAt_idx',
+    key: { orderId: 1, createdAt: 1 },
+  },
+  {
     collection: 'size_charts',
     name: 'size_charts_hotelId_type_key',
     key: { hotelId: 1, type: 1 },

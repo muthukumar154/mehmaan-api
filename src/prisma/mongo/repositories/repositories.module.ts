@@ -21,9 +21,11 @@ import { EmailOutboxRepository, OutboxJobRepository } from './outbox.repository'
 import { BookingLinkRepository } from './booking-link.repository';
 import { CalendarRepository, RoomSetupRepository } from './direct-booking.repository';
 import { ReservationRepository } from './reservation.repository';
+import { OrderRepository } from './order.repository';
 import { AiUsageRepository } from './ai-usage.repository';
 import { ProductRepository } from './product.repository';
 import { InstagramPostRepository } from './instagram-post.repository';
+import { ProductVectorRepository } from './product-vector.repository';
 
 const REPOSITORIES = [
   HotelRepository,
@@ -46,9 +48,11 @@ const REPOSITORIES = [
   RoomSetupRepository,
   CalendarRepository,
   ReservationRepository,
+  OrderRepository,
   ProductRepository,
   AiUsageRepository,
   InstagramPostRepository,
+  ProductVectorRepository,
 ];
 
 /**

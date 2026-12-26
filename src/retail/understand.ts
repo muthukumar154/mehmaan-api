@@ -32,6 +32,8 @@ export interface Understood {
   /** Only asks about the shop: nothing went wrong, so nobody has to step in. */
   shopQuestion: boolean;
   price: boolean;
+  /** Price words, even next to a question about the shop ("evlo? COD irukka?"). */
+  mentionsPrice: boolean;
   stock: boolean;
   sizes: boolean;
   colours: boolean;
@@ -41,6 +43,10 @@ export interface Understood {
   measurement: Measurement | null;
   /** Names a kind of product ("kurti", "saree"). */
   productWord: boolean;
+  /** What it is for, as the shop's occasion options name it: "Wedding". A reception is two. */
+  occasions: string[];
+  /** The size was said in words ("small"), which may not be about size at all ("small bag"). */
+  sizeInWords: boolean;
   /** Words no rule recognised. */
   unknown: string[];
 }
@@ -92,6 +98,30 @@ const INTENT_WORDS =
   'pictures image images code details detail year years yr yrs saal month months mahine vayasu iruka irukka iruku irukku irukuma irukum milega milegi kidaikuma ' +
   'kidaikkuma bust chest waist hip hips inch inches fit fits correct free extra large medium small';
 
+/** What a product is for, read into the shop's occasion options. */
+const OCCASIONS: Array<[RegExp, string]> = [
+  [
+    /\b(weddings?|marriages?|kalyanam|kalyaanam|kalyanathuku|shaadi|shadi|vivah|reception|engagement|nichayathartham|muhurtham|bridal|bride)\b/,
+    'Wedding',
+  ],
+  [/\b(party|parties|partywear|birthday|cocktail|sangeet|reception)\b/, 'Party'],
+  [
+    /\b(festivals?|festive|diwali|deepavali|pongal|eid|navratri|navaratri|onam|pooja|puja|functions?)\b/,
+    'Festive',
+  ],
+  [/\b(office|formal|formals|interview)\b/, 'Office'],
+  [/\b(daily|everyday|casual|casuals|college)\b/, 'Daily wear'],
+];
+
+/** Words of someone shopping without naming a product. */
+const SHOPPING_WORDS =
+  'wear wears outfit outfits something anything suggest suggestion suggestions recommend options collection ' +
+  'gift gifts present latest arrivals kuch edhavadhu ethavathu mom mother wife husband dad father appa amma ' +
+  'occasion function functions ' +
+  OCCASIONS.map(([pattern]) => pattern.source.replace(/\\b|[()?]/g, '').replace(/\|/g, ' ')).join(
+    ' ',
+  );
+
 /** Filler in the three languages. Everything here says nothing on its own. */
 const FILLER =
   'a an the is are was be it its this that these those there one ones what which how do does did you your u ur can ' +
@@ -110,6 +140,8 @@ const KNOWN = new Set([
   ...words(PRODUCT_WORDS),
   ...words(INTENT_WORDS),
   ...words(FILLER),
+  ...[...words(SHOPPING_WORDS)].map((word) => word.replace(/s$/, '')),
+  ...words(SHOPPING_WORDS),
   ...Object.keys(COLOURS),
 ]);
 const PRODUCT_WORD_SET = words(PRODUCT_WORDS.replace(/\b(sets?|pieces?)\b/g, ''));
@@ -206,13 +238,15 @@ function onlyAsksAboutShop(said: string): boolean {
 }
 
 const BARGAIN =
-  /\b(discount|discounts|bargain|negotiable|negotiate|costly|expensive|mehnga|mehenga|mahanga|kammi|korach\w*|koracha|kuraichi\w*|kurainga|kuraiyum\w*|concession|offer|offers)\b|\b(best|final|last|lowest|fixed) (price|rate)\b|\b(reduce|lower|less) (the |your |it|price|rate|pann\w*|kar\w*)\b|\b(price|rate) (less|kam|reduce|jyada|zyada|jaasti|adhigam)\b|\b(thoda|kuch) (kam|less)\b|\bkam (karo|kar|kijiye|karna|karke|karenge|kardo|hoga)\b|\bjaasti\b|\btoo (much|high|costly)\b/;
+  /\b(discount|discounts|bargain|negotiable|negotiate|costly|expensive|mehnga|mehenga|mahanga|kammi|korach\w*|koracha|kuraichi\w*|kurainga|kuraiyum\w*|concession|offer|offers)\b|\b(best|final|last|lowest|fixed) (price|rate)\b|\b(reduce|lower|less) (the |your |it|price|rate|pann\w*|kar\w*)\b|\b(price|rate) (less|kam|reduce|jyada|zyada|jaasti|adhigam)\b|\b(thoda|kuch) (kam|less)\b|\bkam (karo|kar|kijiye|karna|karke|karenge|kardo|hoga)\b|\bjaasti\b|\btoo (much|high|costly)\b|\b\d{3,} (me|mein|mai|ku|ukku|for|at) (de|dedo|dijiye|do|dena|kudunga|kudupeengala|kudukka|tharuveengala|tharalama|thara|give|possible)\b|\bcan you (do|give|make) (it )?(for|at) (rs )?\d{3,}\b/;
+const PRICE =
+  /\b(price|prices|cost|rate|rates|amount|how much|kitna|kitne|kitni|evlo|evalo|evvalavu|vilai|rs)\b/;
 /** "1500 se kam", "less than 1500", "1500 kulla": a budget, not bargaining. */
 const BUDGET =
   /\b(?:under|below|within|less than|upto|up to|around) (?:rs |inr )?(\d{3,})|(\d{3,}) (?:rs |rupees )?(?:se kam|ke andar|ke under|kulla|ulla|tak|range|budget)\b/;
 
 const POLICY =
-  /\b(cod|cash on delivery|shipping|ship|delivery|deliver|delivered|courier|exchange|return|returns|refund|policy|policies|address|location|located|map|timing|timings|open|close|closed|sunday|holiday|warranty|guarantee|gst|bill|invoice|upi|gpay|phonepe|paytm|card|emi|payment|pay|advance|trust|genuine|review|reviews|branch|branches|contact|phone|number|whatsapp|wash|washing|iron|pincode|pin code|international|abroad|gift|packing|alteration|alter|stitching|badal\w*)\b|\b(size|colour|color) change\b|\bchange (pann\w*|kar\w*)\b|\bma{1,2}thi (thar|tar|kudu)\w*|\b(shop|store|kadai|dukan) (kahan|kaha|enga|where|address|timing)\b|\bwhere is (your|the) (shop|store)\b|\b(kitne|kitna|evlo|how many|how long) (din|days|day|naal|time)\b/;
+  /\b(cod|cash on delivery|shipping|ship|delivery|deliver|delivered|courier|exchange|return|returns|refund|policy|policies|address|location|located|map|timing|timings|open|close|closed|sunday|holiday|warranty|guarantee|gst|bill|invoice|upi|gpay|phonepe|paytm|card|emi|payment|pay|advance|trust|genuine|review|reviews|branch|branches|contact|phone|number|whatsapp|wash|washing|iron|pincode|pin code|international|abroad|gift (?:wrap\w*|pack\w*|box\w*)|packing|alteration|alter|stitching|badal\w*)\b|\b(size|colour|color) change\b|\bchange (pann\w*|kar\w*)\b|\bma{1,2}thi (thar|tar|kudu)\w*|\b(shop|store|kadai|dukan) (kahan|kaha|enga|where|address|timing)\b|\bwhere is (your|the) (shop|store)\b|\b(kitne|kitna|evlo|how many|how long) (din|days|day|naal|time)\b|\b(kitne|kab|evlo|ethana|ethanai|enna|what) (baje|mani|time)\b|\bkhul(ta|ti|te|ega|egi|enge|a)\b|\bthira(kk|k)\w*|\b(shop|store|kadai|dukan) band\b/;
 
 const GREETING =
   /^ ((hi+|hello+|hey+|hii+|vanakkam|namaste|namaskar|good|morning|afternoon|evening|sir|madam|mam|maam|ji|akka|anna|bhaiya|didi) )+$/;
@@ -267,7 +301,13 @@ export function understand(
   );
 
   let handoff = (Object.keys(RULES) as HandoffReason[]).find((reason) => RULES[reason].test(said));
-  if (!handoff && pieces && Number(pieces[1]) >= BULK_FROM && !/ (left|only) /.test(said)) {
+  // Many pieces is the owner's call, even when it is said as an order.
+  if (
+    (!handoff || handoff === 'wants_to_order') &&
+    pieces &&
+    Number(pieces[1]) >= BULK_FROM &&
+    !/ (left|only) /.test(said)
+  ) {
     handoff = 'bulk_order';
   }
   if (handoff === 'complaint' && asksAboutExchange(said)) handoff = undefined;
@@ -275,16 +315,14 @@ export function understand(
   return {
     handoff: handoff ?? null,
     greeting: isGreeting(text) || GREETING.test(said),
-    closing: CLOSING.test(said),
+    // 👍, 🙏 or "!!" alone: an acknowledgement, not a question.
+    closing: CLOSING.test(said) || (text.trim() !== '' && !/[\p{L}\p{N}]/u.test(text)),
     bargaining: !budget && BARGAIN.test(said),
     budget: budget ? Number(budget[1] ?? budget[2]) : null,
     policy,
     shopQuestion: policy && !handoff && onlyAsksAboutShop(said),
-    price:
-      !policy &&
-      /\b(price|prices|cost|rate|rates|amount|how much|kitna|kitne|kitni|evlo|evalo|evvalavu|vilai|rs)\b/.test(
-        said,
-      ),
+    price: !policy && PRICE.test(said),
+    mentionsPrice: PRICE.test(said),
     stock:
       /\b(available|availability|stock|left|iruka|irukka|iruku|irukku|irukuma|milega|milegi|kidaikuma|kidaikkuma|hai kya|hai)\b/.test(
         said,
@@ -296,6 +334,11 @@ export function understand(
     size,
     colour,
     measurement,
+    occasions: OCCASIONS.filter(([pattern]) => pattern.test(said)).map(([, name]) => name),
+    sizeInWords:
+      size !== null &&
+      SIZE_WORDS.some(([pattern, name]) => name === size && pattern.test(said)) &&
+      !tokens.some((token) => token === size.toLowerCase()),
     productWord: tokens.some(
       (token) => PRODUCT_WORD_SET.has(token) || typeWords.has(singular(token)),
     ),

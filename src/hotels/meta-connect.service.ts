@@ -25,6 +25,8 @@ export interface ConnectionCheck {
   detail: string;
   /** Webhook check: the callback URL Meta has registered, when any. */
   value?: string | null;
+  /** Webhook check: the events the app webhook is subscribed to. */
+  fields?: string[];
 }
 
 export interface ChannelConnection {
@@ -84,6 +86,91 @@ interface DebugToken {
 const INSTAGRAM_FIELDS = ['messages', 'messaging_postbacks'];
 const instagramFields = (hotel: Hotel) =>
   industryOf(hotel) === 'retail' ? [...INSTAGRAM_FIELDS, 'comments'] : INSTAGRAM_FIELDS;
+
+/**
+ * Every event an app webhook may be subscribed to from the dashboard, as Meta's
+ * App Dashboard lists them (WhatsApp Business Account; Instagram). Messages
+ * are always on: without them nothing reaches the assistant.
+ */
+export const WEBHOOK_FIELDS = {
+  whatsapp: [
+    'messages',
+    'account_alerts',
+    'account_review_update',
+    'account_settings_update',
+    'account_update',
+    'automatic_events',
+    'business_capability_update',
+    'business_status_update',
+    'business_username_updates',
+    'calls',
+    'flows',
+    'group_lifecycle_update',
+    'group_participants_update',
+    'group_settings_update',
+    'group_status_update',
+    'history',
+    'message_echoes',
+    'message_template_components_update',
+    'message_template_optimization_spec_update',
+    'message_template_quality_update',
+    'message_template_status_update',
+    'messaging_handovers',
+    'partner_solutions',
+    'payment_configuration_update',
+    'payment_events',
+    'phone_number_name_update',
+    'phone_number_quality_update',
+    'security',
+    'smb_app_state_sync',
+    'smb_message_echoes',
+    'standby',
+    'template_category_update',
+    'template_correct_category_detection',
+    'tracking_events',
+    'user_preferences',
+  ],
+  instagram: [
+    'messages',
+    'messaging_postbacks',
+    'comments',
+    'live_comments',
+    'mentions',
+    'message_edit',
+    'message_reactions',
+    'messaging_handover',
+    'messaging_referral',
+    'messaging_seen',
+    'standby',
+    'story_insights',
+  ],
+} as const;
+
+/** A webhook field name as Meta spells them; new ones Meta adds are allowed too. */
+export const WEBHOOK_FIELD_NAME = /^[a-z][a-z0-9_]{1,63}$/;
+
+/** What the assistant needs on each channel; kept when Meta refuses the rest. */
+const ESSENTIAL_FIELDS = { whatsapp: ['messages'], instagram: INSTAGRAM_FIELDS };
+
+/**
+ * What to subscribe. Chosen: those events (messages always). Not chosen: what
+ * Meta already has plus everything this business uses, so a plain save never
+ * drops an event someone turned on in Meta's dashboard.
+ */
+export function webhookFields(
+  channel: 'whatsapp' | 'instagram',
+  hotel: Hotel,
+  chosen?: readonly string[] | null,
+  saved: readonly string[] = [],
+): string[] {
+  const known: readonly string[] = WEBHOOK_FIELDS[channel];
+  const defaults = channel === 'instagram' ? instagramFields(hotel) : ['messages'];
+  const wanted = new Set(chosen ?? [...defaults, ...saved]);
+  wanted.add('messages');
+  // Known events in Meta's order, then any others already saved with Meta.
+  const allowed = [...known, ...saved.filter((field) => !known.includes(field))];
+  return allowed.filter((field) => wanted.has(field) && WEBHOOK_FIELD_NAME.test(field));
+}
 
 @Injectable()
 export class MetaConnectService {
@@ -472,6 +559,8 @@ export class MetaConnectService {
     hotel: Hotel,
     channel: 'whatsapp' | 'instagram',
     rawUrl?: string | null,
+    /** Events to subscribe; null for everything this business uses. */
+    chosen?: readonly string[] | null,
   ): Promise<ConnectionCheck> {
     const app = await this.appCredentials(hotel);
     if (!app) throw new BadRequestException("Set this business's Meta app first.");
@@ -502,18 +591,66 @@ export class MetaConnectService {
         include_values: 'true',
         access_token: app.token,
       });
+    // Saving only adds events at Meta; unticked ones are removed separately.
+    const saved = await this.savedFields(channel, app);
+    const fields = webhookFields(channel, hotel, chosen, saved);
+    const essential = fields.filter((field) => ESSENTIAL_FIELDS[channel].includes(field));
+    let refused = null as string | null;
     try {
-      // Comments reach shops; an app without that permission still gets DMs.
-      if (channel === 'instagram') {
-        await register('messages,comments').catch(() => register('messages'));
-      } else {
-        await register('messages');
-      }
+      // An app missing a permission (comments, insights…) still gets DMs and taps.
+      await register(fields.join(',')).catch((error: unknown) => {
+        if (essential.length === fields.length) throw error;
+        refused = `${fields.filter((field) => !essential.includes(field)).join(', ')} (${message(error)})`;
+        this.logger.warn(`Webhook with essentials only for ${hotel.id}: ${refused}`);
+        return register(essential.join(','));
+      });
     } catch (error) {
       throw new BadRequestException(`Meta did not accept the webhook: ${message(error)}`);
     }
     this.logger.log(`Registered the ${channel} webhook at ${callbackUrl}`);
-    return this.appWebhookCheck(channel, hotel);
+    // Unticked events (never messages); only when the admin chose the list.
+    const unticked = chosen
+      ? saved.filter((field) => field !== 'messages' && !fields.includes(field))
+      : [];
+    if (unticked.length) {
+      await this.graph
+        .request('DELETE', `${this.base(channel)}/${app.id}/subscriptions`, {
+          object: APP_OBJECT[channel],
+          fields: unticked.join(','),
+          access_token: app.token,
+        })
+        .catch((error: unknown) => {
+          refused ??= `could not remove ${unticked.join(', ')}: ${message(error)}`;
+        });
+    }
+    const check = await this.appWebhookCheck(channel, hotel);
+    if (!refused || check.status !== 'ok') return check;
+    const kept = check.fields?.length ? check.fields : essential;
+    return {
+      ...check,
+      status: 'warn',
+      detail: `Meta refused: ${refused}. Saved ${kept.join(', ')}.`,
+    };
+  }
+
+  /** The events Meta has saved for this app's webhook; none when unknown. */
+  private async savedFields(
+    channel: 'whatsapp' | 'instagram',
+    app: { id: string; token: string },
+  ): Promise<string[]> {
+    try {
+      const { data } = await this.graph.request<AppSubscriptions>(
+        'GET',
+        `${this.base(channel)}/${app.id}/subscriptions`,
+        { access_token: app.token },
+      );
+      const subscription = (data ?? []).find((entry) => entry.object === APP_OBJECT[channel]);
+      return (subscription?.fields ?? []).map((field) =>
+        typeof field === 'string' ? field : field.name,
+      );
+    } catch {
+      return [];
+    }
   }
 
   private async appWebhookCheck(
@@ -538,6 +675,18 @@ export class MetaConnectService {
         return {
           ...fail('webhook', 'App webhook', 'Registered, but not subscribed to messages.'),
           value,
+          fields,
+        };
+      }
+      if (channel === 'instagram' && !fields.includes('messaging_postbacks')) {
+        return {
+          ...warn(
+            'webhook',
+            'App webhook',
+            'DMs are delivered, but taps on card buttons are not. Tick "Button taps" below and save.',
+          ),
+          value,
+          fields,
         };
       }
       if (
@@ -549,13 +698,14 @@ export class MetaConnectService {
           ...warn(
             'webhook',
             'App webhook',
-            'DMs are delivered, but comments are not. Save the webhook again to add comments.',
+            'DMs are delivered, but comments are not. Tick "Comments" below and save.',
           ),
           value,
+          fields,
         };
       }
       if (subscription.active === false) {
-        return { ...warn('webhook', 'App webhook', 'Registered but inactive.'), value };
+        return { ...warn('webhook', 'App webhook', 'Registered but inactive.'), value, fields };
       }
       // Media links (photos, PDFs) use APP_BASE_URL, so Meta must reach that host too.
       const expected = this.callbackUrl(channel);
@@ -567,9 +717,14 @@ export class MetaConnectService {
             `Delivers to ${value}, but the server's APP_BASE_URL is ${new URL(expected).origin}: photo and PDF links use that address.`,
           ),
           value,
+          fields,
         };
       }
-      return { ...ok('webhook', 'App webhook', `Delivers to ${value ?? expected}.`), value };
+      return {
+        ...ok('webhook', 'App webhook', `Delivers to ${value ?? expected}.`),
+        value,
+        fields,
+      };
     } catch (error) {
       return fail('webhook', 'App webhook', message(error));
     }

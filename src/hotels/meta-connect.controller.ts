@@ -15,7 +15,7 @@ import { HotelScoped, RequirePermission } from '../auth/decorators';
 import type { Actor } from '../auth/policy';
 import { ZodPipe } from '../common/zod.pipe';
 import { AuditLogRepository } from '../prisma/mongo/repositories/ops.repository';
-import { MetaConnectService } from './meta-connect.service';
+import { MetaConnectService, WEBHOOK_FIELD_NAME } from './meta-connect.service';
 
 /**
  * Connect a hotel's WhatsApp number or Instagram account to the Meta app,
@@ -34,7 +34,13 @@ const whatsappSchema = z
   .object({ token, phoneNumberId: metaId, businessAccountId: metaId.nullish() })
   .strict();
 const instagramSchema = z.object({ token, accountId: metaId.nullish() }).strict();
-const webhookSchema = z.object({ callbackUrl: z.string().trim().max(500).nullish() }).strict();
+const webhookSchema = z
+  .object({
+    callbackUrl: z.string().trim().max(500).nullish(),
+    /** Events to subscribe; left out, what Meta has plus what this business uses. */
+    fields: z.array(z.string().regex(WEBHOOK_FIELD_NAME)).max(100).nullish(),
+  })
+  .strict();
 
 @Controller('api/admin/hotels/:slug/channels')
 @RequirePermission('platform:manage')
@@ -103,9 +109,10 @@ export class MetaConnectController {
     if (channel !== 'whatsapp' && channel !== 'instagram') {
       throw new BadRequestException('Unknown channel.');
     }
-    const check = await this.meta.registerWebhook(hotel, channel, body.callbackUrl);
+    const check = await this.meta.registerWebhook(hotel, channel, body.callbackUrl, body.fields);
     await this.record(hotel, actor, `channels.${channel}.webhook`, {
       callbackUrl: check.value ?? null,
+      fields: check.fields ?? null,
     });
     return check;
   }
