@@ -131,8 +131,13 @@ export const envSchema = z.object({
   // AI judge (one extra model call each; 0 turns it off).
   LANGFUSE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(1),
   LANGFUSE_JUDGE_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0.1),
-  /** The deployed version, e.g. production-v1.4.0: tags Langfuse traces. */
-  APP_RELEASE: z.string().trim().min(1).optional(),
+  /** The deployed version, e.g. production-v1.4.0: tags Langfuse traces.
+   *  Empty counts as unset: the Docker image sets it to "" when the build is
+   *  given no --build-arg APP_RELEASE, and the API must still start. */
+  APP_RELEASE: z
+    .string()
+    .optional()
+    .transform((value) => value?.trim() || undefined),
 });
 
 export type Env = z.infer<typeof envSchema>;
