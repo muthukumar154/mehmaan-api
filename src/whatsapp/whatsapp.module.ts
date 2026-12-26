@@ -1,3 +1,4 @@
+import { VoiceModule } from '../voice/voice.module';
 import { Module } from '@nestjs/common';
 import { ChannelsModule } from '../channels/channels.module';
 import { HotelsModule } from '../hotels/hotels.module';
@@ -8,7 +9,7 @@ import { CloudApiTransport, WHATSAPP_TRANSPORT } from './transport';
 import { WhatsAppWebhookController } from './webhook.controller';
 
 @Module({
-  imports: [ChannelsModule, HotelsModule],
+  imports: [ChannelsModule, HotelsModule, VoiceModule],
   controllers: [WhatsAppWebhookController],
   providers: [
     { provide: WHATSAPP_TRANSPORT, useClass: CloudApiTransport },

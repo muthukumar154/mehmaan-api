@@ -41,10 +41,28 @@ export interface InboundStatus {
   errorTitle: string | null;
 }
 
+/** A WhatsApp voice call the customer started (`calls` webhook field). */
+export interface InboundCall {
+  phoneNumberId: string;
+  callId: string;
+  /** The caller: digits only, country code included. */
+  waId: string;
+  /** "connect" carries the caller's SDP offer; "terminate" ends the call. */
+  event: string;
+  /** The SDP offer on "connect". */
+  sdp: string | null;
+  contactName: string | null;
+  at: Date;
+  /** On "terminate": Completed, Failed… */
+  status: string | null;
+  durationSeconds: number | null;
+}
+
 export interface ParsedWebhook {
   wabaId: string | null;
   messages: InboundMessage[];
   statuses: InboundStatus[];
+  calls: InboundCall[];
   /** Entries we understood but do not act on (reactions, system events, ...). */
   ignored: number;
 }
@@ -54,7 +72,13 @@ export const WHATSAPP_OBJECT =
 const MEDIA_TYPES = new Set(['image', 'audio', 'video', 'document', 'sticker']);
 
 export function parseWhatsappWebhook(payload: unknown): ParsedWebhook {
-  const result: ParsedWebhook = { wabaId: null, messages: [], statuses: [], ignored: 0 };
+  const result: ParsedWebhook = {
+    wabaId: null,
+    messages: [],
+    statuses: [],
+    calls: [],
+    ignored: 0,
+  };
 
   const root = asRecord(payload);
   if (!root || root.object !== WHATSAPP_OBJECT) return result;
@@ -67,7 +91,7 @@ export function parseWhatsappWebhook(payload: unknown): ParsedWebhook {
     for (const change of asArray(entryRecord.changes)) {
       // Other subscribed events (alerts, templates, history…) are not chats.
       const field = asString(asRecord(change)?.field);
-      if (field && field !== 'messages') continue;
+      if (field && field !== 'messages' && field !== 'calls') continue;
       const value = asRecord(asRecord(change)?.value);
       if (!value) continue;
 
@@ -92,10 +116,44 @@ export function parseWhatsappWebhook(payload: unknown): ParsedWebhook {
         if (parsed) result.statuses.push(parsed);
         else result.ignored += 1;
       }
+
+      for (const call of asArray(value.calls)) {
+        const parsed = parseCall(asRecord(call), phoneNumberId, contactName);
+        if (parsed) result.calls.push(parsed);
+        else result.ignored += 1;
+      }
     }
   }
 
   return result;
+}
+
+function parseCall(
+  call: Record<string, unknown> | null,
+  phoneNumberId: string,
+  contactName: string | null,
+): InboundCall | null {
+  const callId = asString(call?.id);
+  const event = asString(call?.event);
+  const waId = normalizePhone(asString(call?.from) ?? '');
+  if (!call || !callId || !event || !waId) return null;
+  const session = asRecord(call.session);
+  const duration = Number(call.duration);
+  return {
+    phoneNumberId,
+    callId,
+    waId,
+    event,
+    // Kept exactly as sent: SDP lines end in CRLF, which trimming would cut.
+    sdp:
+      asString(session?.sdp_type) === 'offer' && typeof session?.sdp === 'string'
+        ? session.sdp
+        : null,
+    contactName,
+    at: toDate(call.timestamp),
+    status: asString(call.status),
+    durationSeconds: Number.isFinite(duration) && call.duration !== undefined ? duration : null,
+  };
 }
 
 function parseMessage(

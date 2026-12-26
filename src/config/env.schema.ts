@@ -59,6 +59,10 @@ export const envSchema = z.object({
     .optional()
     .or(z.literal('').transform(() => undefined)),
   IMAGE_EMBED_KEY: z.string().optional(),
+  // WhatsApp calls answered by Gemini Live (free tier). Unset key: calls are not answered.
+  VOICE_LIVE_MODEL: z.string().default('gemini-4-live'),
+  VOICE_DAILY_CALLS: z.coerce.number().int().min(0).default(20),
+  VOICE_MAX_CONCURRENT: z.coerce.number().int().min(1).default(5),
 
   // Knowledge base. Unset KB_MIN_SIMILARITY means 0.25 for real embeddings and
   // 0 for the deterministic dev embedder, whose cosine scale is different.

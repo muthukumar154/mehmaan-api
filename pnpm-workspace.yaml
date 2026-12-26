@@ -6,3 +6,5 @@ allowBuilds:
   esbuild: true
   mongodb-memory-server: true
   ffmpeg-static: true
+  # Only a version check; not needed.
+  protobufjs: false

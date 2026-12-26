@@ -1,4 +1,9 @@
 import {
+  callHandOffEmailSchema,
+  renderCallHandOffEmail,
+  type CallHandOffEmailData,
+} from './call-email';
+import {
   Injectable,
   Logger,
   type OnApplicationBootstrap,
@@ -165,6 +170,37 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     });
   }
 
+  /** A caller needs the owner (the voice agent handed the call over). */
+  async notifyCallHandOff(input: {
+    hotel: Hotel;
+    /** The call id, so one call is emailed once. */
+    key: string;
+    data: Omit<CallHandOffEmailData, 'shopName' | 'inboxUrl'>;
+    conversationId: string | null;
+  }): Promise<EmailOutbox | null> {
+    const to = [input.hotel.contact?.email?.trim()].filter((value): value is string =>
+      Boolean(value),
+    );
+    if (!to.length) {
+      this.logger.warn(`Shop ${input.hotel.slug} has no contact email; call hand-off not emailed.`);
+      return null;
+    }
+    const base = this.config.webBaseUrl.replace(/\/+$/, '');
+    const data: CallHandOffEmailData = {
+      ...input.data,
+      shopName: input.hotel.name,
+      inboxUrl: input.conversationId ? `${base}/inbox/${input.conversationId}` : `${base}/inbox`,
+    };
+    return this.outbox.enqueue({
+      hotelId: input.hotel.id,
+      to,
+      subject: renderCallHandOffEmail(data).subject,
+      templateId: 'voice-call-handoff',
+      payload: data,
+      idempotencyKey: `voice-call-handoff:${input.key}`,
+    });
+  }
+
   /** Sends due rows. Exposed so an eval or an ops script can drive it directly. */
   async drain(): Promise<void> {
     if (this.busy || !this.config.isSmtpConfigured) return;
@@ -193,11 +229,14 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
   private async send(email: EmailOutbox): Promise<void> {
     const isOrder = email.templateId.startsWith('order-');
     const isPost = email.templateId === 'instagram-post-failed';
+    const isCall = email.templateId === 'voice-call-handoff';
     const parsed = isOrder
       ? orderEmailSchema.safeParse(email.payload)
       : isPost
         ? postFailedEmailSchema.safeParse(email.payload)
-        : inquiryEmailSchema.safeParse(email.payload);
+        : isCall
+          ? callHandOffEmailSchema.safeParse(email.payload)
+          : inquiryEmailSchema.safeParse(email.payload);
     if (!parsed.success) {
       await this.outbox.markFailed({
         id: email.id,
@@ -214,9 +253,11 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
         ? renderOrderEmail(parsed.data as OrderEmailData)
         : isPost
           ? renderPostFailedEmail(parsed.data as PostFailedEmailData)
-          : email.templateId === 'inquiry-ready'
-            ? renderInquiryEmail(parsed.data as InquiryEmailData)
-            : { subject: email.subject, text: '', html: '' };
+          : isCall
+            ? renderCallHandOffEmail(parsed.data as CallHandOffEmailData)
+            : email.templateId === 'inquiry-ready'
+              ? renderInquiryEmail(parsed.data as InquiryEmailData)
+              : { subject: email.subject, text: '', html: '' };
 
       await this.transport().sendMail({
         from: this.config.smtp.from,

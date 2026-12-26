@@ -1,4 +1,15 @@
-import { Controller, ForbiddenException, Get, Logger, Post, Query, Req, Res } from '@nestjs/common';
+import {
+  Controller,
+  ForbiddenException,
+  Get,
+  Logger,
+  Optional,
+  Post,
+  Query,
+  Req,
+  Res,
+} from '@nestjs/common';
+import { VoiceService } from '../voice/voice.service';
 import type { Request, Response } from 'express';
 import { Public } from '../auth/decorators';
 import { ConfigService } from '../config/config.service';
@@ -36,6 +47,7 @@ export class WhatsAppWebhookController {
     private readonly events: WebhookEventRepository,
     private readonly jobs: OutboxJobRepository,
     private readonly metaApp: MetaAppService,
+    @Optional() private readonly voice?: VoiceService,
   ) {}
 
   @Get()
@@ -65,7 +77,7 @@ export class WhatsAppWebhookController {
     // Read before it is verified: the number it is for decides which app's secret
     // must have signed it. Nothing is stored or queued until that check passes.
     const parsed = parseWhatsappWebhook(request.body);
-    if (!parsed.messages.length && !parsed.statuses.length) {
+    if (!parsed.messages.length && !parsed.statuses.length && !parsed.calls.length) {
       // Nothing we act on; acking avoids an endless retry loop.
       res.status(200).json({ received: true });
       return;
@@ -75,13 +87,32 @@ export class WhatsAppWebhookController {
       channel: 'whatsapp',
       rawBody: request.rawBody,
       signature: request.header('x-hub-signature-256') ?? undefined,
-      accountIds: [...parsed.messages, ...parsed.statuses].map((item) => item.phoneNumberId),
+      accountIds: [...parsed.messages, ...parsed.statuses, ...parsed.calls].map(
+        (item) => item.phoneNumberId,
+      ),
       findHotel: (id) => this.hotels.findByWhatsappPhoneNumberId(id),
     });
 
     let queued = 0;
     let duplicates = 0;
     let unroutable = 0;
+
+    // Calls are answered at once, not queued: WhatsApp waits only ~30 seconds.
+    for (const call of parsed.calls) {
+      const hotel = accounts.get(call.phoneNumberId)?.hotel;
+      if (!hotel || !this.voice) continue;
+      const { queue } = await this.events.recordOnce({
+        provider: 'whatsapp',
+        eventId: `call:${call.callId}:${call.event}`,
+        hotelId: hotel.id,
+        payload: { kind: 'call', event: call.event, waId: call.waId },
+      });
+      if (!queue) {
+        duplicates += 1;
+        continue;
+      }
+      void this.voice.handle(hotel, call);
+    }
 
     for (const message of parsed.messages) {
       const account = accounts.get(message.phoneNumberId);

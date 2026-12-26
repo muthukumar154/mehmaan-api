@@ -51,6 +51,7 @@
     "test:unit": "node --require ts-node/register/transpile-only --test scripts/test/*.test.ts"
   },
   "dependencies": {
+    "@google/genai": "^3.12.0",
     "@langfuse/client": "^6.2.0",
     "@langfuse/otel": "^6.2.0",
     "@langfuse/tracing": "^6.2.0",
@@ -71,9 +72,11 @@
     "ffmpeg-static": "^5.3.0",
     "mammoth": "^1.13.1",
     "nodemailer": "^10.6.3",
+    "opusscript": "^0.1.1",
     "pdf-parse": "^2.4.5",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
+    "werift": "^0.29.4",
     "zod": "^4.0.0"
   },
   "devDependencies": {
