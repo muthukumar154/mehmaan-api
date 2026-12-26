@@ -48,6 +48,8 @@ const APP_OBJECT = { whatsapp: 'whatsapp_business_account', instagram: 'instagra
 const IG_SCOPES = ['instagram_basic', 'instagram_manage_messages'];
 /** Shops answer questions under their posts; hotels do not need it. */
 const IG_COMMENT_SCOPE = 'instagram_manage_comments';
+/** Shops post product photos from the Posts page. */
+const IG_PUBLISH_SCOPE = 'instagram_content_publish';
 
 interface PhoneInfo {
   id?: string;
@@ -501,14 +503,25 @@ export class MetaConnectService {
       );
       return result('instagram', checks, account);
     }
-    const scopes = industryOf(hotel) === 'retail' ? [...IG_SCOPES, IG_COMMENT_SCOPE] : IG_SCOPES;
+    const scopes =
+      industryOf(hotel) === 'retail'
+        ? [...IG_SCOPES, IG_COMMENT_SCOPE, IG_PUBLISH_SCOPE]
+        : IG_SCOPES;
     const missing = scopes.filter((scope) => !info.scopes.includes(scope));
     const expiry = info.neverExpires
       ? 'never expires'
       : `expires ${info.expiresAt?.toISOString().slice(0, 10)}`;
     checks.push(
       missing.length
-        ? warn('token', 'Token', `Valid, ${expiry}, but missing permission: ${missing.join(', ')}.`)
+        ? warn(
+            'token',
+            'Token',
+            `Valid, ${expiry}, but missing permission: ${missing.join(', ')}.${
+              missing.includes(IG_PUBLISH_SCOPE)
+                ? ' Without instagram_content_publish the Posts page cannot post.'
+                : ''
+            }`,
+          )
         : ok('token', 'Token', `Valid, ${expiry}.`),
     );
 

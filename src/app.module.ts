@@ -9,6 +9,7 @@ import { ContentModule } from './content/content.module';
 import { DirectBookingModule } from './booking/direct/direct-booking.module';
 import { OrdersModule } from './retail/orders/orders.module';
 import { ProductsModule } from './retail/products/products.module';
+import { InstagramPublishModule } from './retail/instagram/publish.module';
 import { ReservationsModule } from './reservations/reservations.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { RealtimeModule } from './realtime/realtime.module';
@@ -40,6 +41,7 @@ import { InstagramModule } from './instagram/instagram.module';
     ReservationsModule,
     ProductsModule,
     OrdersModule,
+    InstagramPublishModule,
     AgentModule,
     WhatsAppModule,
     InstagramModule,

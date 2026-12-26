@@ -10,6 +10,11 @@ import { ConfigService } from '../config/config.service';
 import { EmailOutboxRepository } from '../prisma/mongo/repositories/outbox.repository';
 import { renderInquiryEmail, inquiryEmailSchema, type InquiryEmailData } from './inquiry-email';
 import { orderEmailSchema, renderOrderEmail, type OrderEmailData } from './order-email';
+import {
+  postFailedEmailSchema,
+  renderPostFailedEmail,
+  type PostFailedEmailData,
+} from './post-email';
 
 /**
  * Front-desk email, queued through `email_outbox`.
@@ -131,6 +136,35 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     });
   }
 
+  /** Tells the shop a post to Instagram could not be made, once per post failure. */
+  async notifyPostFailed(input: {
+    hotel: Hotel;
+    /** The post id and its attempt count, so a retried post that fails again is told again. */
+    key: string;
+    data: Omit<PostFailedEmailData, 'shopName' | 'postsUrl'>;
+  }): Promise<EmailOutbox | null> {
+    const to = [input.hotel.contact?.email?.trim()].filter((value): value is string =>
+      Boolean(value),
+    );
+    if (!to.length) {
+      this.logger.warn(`Shop ${input.hotel.slug} has no contact email; failed post not emailed.`);
+      return null;
+    }
+    const data: PostFailedEmailData = {
+      ...input.data,
+      shopName: input.hotel.name,
+      postsUrl: `${this.config.webBaseUrl.replace(/\/+$/, '')}/posts?tab=failed`,
+    };
+    return this.outbox.enqueue({
+      hotelId: input.hotel.id,
+      to,
+      subject: renderPostFailedEmail(data).subject,
+      templateId: 'instagram-post-failed',
+      payload: data,
+      idempotencyKey: `instagram-post-failed:${input.key}`,
+    });
+  }
+
   /** Sends due rows. Exposed so an eval or an ops script can drive it directly. */
   async drain(): Promise<void> {
     if (this.busy || !this.config.isSmtpConfigured) return;
@@ -158,9 +192,12 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
 
   private async send(email: EmailOutbox): Promise<void> {
     const isOrder = email.templateId.startsWith('order-');
+    const isPost = email.templateId === 'instagram-post-failed';
     const parsed = isOrder
       ? orderEmailSchema.safeParse(email.payload)
-      : inquiryEmailSchema.safeParse(email.payload);
+      : isPost
+        ? postFailedEmailSchema.safeParse(email.payload)
+        : inquiryEmailSchema.safeParse(email.payload);
     if (!parsed.success) {
       await this.outbox.markFailed({
         id: email.id,
@@ -175,9 +212,11 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     try {
       const rendered = isOrder
         ? renderOrderEmail(parsed.data as OrderEmailData)
-        : email.templateId === 'inquiry-ready'
-          ? renderInquiryEmail(parsed.data as InquiryEmailData)
-          : { subject: email.subject, text: '', html: '' };
+        : isPost
+          ? renderPostFailedEmail(parsed.data as PostFailedEmailData)
+          : email.templateId === 'inquiry-ready'
+            ? renderInquiryEmail(parsed.data as InquiryEmailData)
+            : { subject: email.subject, text: '', html: '' };
 
       await this.transport().sendMail({
         from: this.config.smtp.from,

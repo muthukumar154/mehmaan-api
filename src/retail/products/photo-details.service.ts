@@ -42,16 +42,21 @@ export class PhotoDetailsService {
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
   ) {}
 
-  /** `typeId`: the owner already picked the type, so it is not guessed. */
+  /**
+   * `typeId`: the owner already picked the type, so it is not guessed.
+   * `loaded`: photo bytes the caller already has (an Instagram import), so
+   * they are not downloaded from storage again.
+   */
   async read(
     shop: Pick<Hotel, 'id'>,
     photoIds: string[],
     typeId: string | null,
+    loaded?: ReadonlyMap<string, ChatImage>,
   ): Promise<PhotoDetails> {
     const all = await this.products.types(shop.id);
     const types = all.filter((type) => (typeId ? type.id === typeId : type.enabled));
     if (!types.length) throw new BadRequestException('Pick a product type from the list.');
-    const images = await this.images(shop.id, photoIds);
+    const images = await this.images(shop.id, photoIds, loaded);
 
     if ((await this.usage.add(shop.id, indianDay(new Date()))) > PHOTO_FILLS_PER_DAY) {
       throw new HttpException(
@@ -75,6 +80,8 @@ export class PhotoDetailsService {
         schema: photoAnswerSchema,
         maxTokens: 600,
         temperature: 0,
+        // Type, name, colour and look don't need full size; low detail is much faster.
+        imageDetail: 'low',
       });
       answer = result.value;
     } catch (error) {
@@ -88,11 +95,18 @@ export class PhotoDetailsService {
     return details;
   }
 
-  private async images(shopId: string, ids: string[]): Promise<ChatImage[]> {
+  private async images(
+    shopId: string,
+    ids: string[],
+    loaded?: ReadonlyMap<string, ChatImage>,
+  ): Promise<ChatImage[]> {
+    const missing = ids.filter((id) => !loaded?.has(id));
     const files = new Map(
-      (await this.files.listFiles(shopId, ids)).map((file) => [file.id, file] as const),
+      (missing.length ? await this.files.listFiles(shopId, missing) : []).map(
+        (file) => [file.id, file] as const,
+      ),
     );
-    return Promise.all(ids.map((id) => this.image(files.get(id))));
+    return Promise.all(ids.map(async (id) => loaded?.get(id) ?? (await this.image(files.get(id)))));
   }
 
   private async image(file: StoredFile | undefined): Promise<ChatImage> {

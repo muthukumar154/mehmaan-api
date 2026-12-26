@@ -41,6 +41,18 @@ export interface SendRichInput {
   message: Extract<OutboundRich, { kind: 'cards' | 'image' | 'video' | 'document' }>;
 }
 
+export interface SendTemplateInput {
+  phoneNumberId: string;
+  token: string;
+  to: string;
+  /** An approved template on the business's WhatsApp account. */
+  name: string;
+  /** e.g. "en" or "en_US", as the template was approved. */
+  language: string;
+  /** Body variables {{1}}, {{2}}…, in order. */
+  bodyParams: string[];
+}
+
 export interface TypingIndicatorInput {
   phoneNumberId: string;
   token: string;
@@ -59,6 +71,8 @@ export interface WhatsAppTransport {
    * clears it when our reply lands or after ~25 seconds, whichever comes first.
    */
   showTyping(input: TypingIndicatorInput): Promise<void>;
+  /** A template message, allowed outside the 24-hour window. Optional. */
+  sendTemplate?(input: SendTemplateInput): Promise<SendTextResult>;
   /** A photo the guest sent (by its media id). Optional: without it photos are not read. */
   downloadMedia?(input: { mediaId: string; token: string }): Promise<ImagePhoto | null>;
 }
@@ -291,6 +305,35 @@ export class CloudApiTransport implements WhatsAppTransport {
       `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`,
       input.token,
       buildRichPayload(input.to, input.message),
+    );
+  }
+
+  async sendTemplate(input: SendTemplateInput): Promise<SendTextResult> {
+    return this.post(
+      `${this.config.whatsappGraphBase}/${this.config.whatsappApiVersion}/${input.phoneNumberId}/messages`,
+      input.token,
+      {
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: input.to,
+        type: 'template',
+        template: {
+          name: input.name,
+          language: { code: input.language },
+          components: input.bodyParams.length
+            ? [
+                {
+                  type: 'body',
+                  // Meta refuses new lines and long runs of spaces in variables.
+                  parameters: input.bodyParams.map((text) => ({
+                    type: 'text',
+                    text: text.replace(/\s+/g, ' ').trim().slice(0, 900),
+                  })),
+                },
+              ]
+            : [],
+        },
+      },
     );
   }
 

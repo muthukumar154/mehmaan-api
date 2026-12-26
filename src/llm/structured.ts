@@ -80,6 +80,7 @@ export async function completeStructured<T>(options: {
   maxTokens?: number;
   temperature?: number;
   cacheKey?: string;
+  imageDetail?: CompletionRequest['imageDetail'];
 }): Promise<StructuredResult<T>> {
   const request: CompletionRequest = {
     system: options.system,
@@ -88,6 +89,7 @@ export async function completeStructured<T>(options: {
     maxTokens: options.maxTokens,
     temperature: options.temperature,
     ...(options.cacheKey ? { cacheKey: options.cacheKey } : {}),
+    ...(options.imageDetail ? { imageDetail: options.imageDetail } : {}),
   };
 
   const first = await options.model.complete(request);

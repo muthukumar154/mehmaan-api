@@ -251,6 +251,8 @@ model Hotel {
   bookingPolicy HotelBookingPolicy?
   /// Shops only: how orders are taken and paid.
   orderPolicy   ShopOrderPolicy?
+  /// Shops only: defaults for posts made from the dashboard.
+  postSettings  ShopPostSettings?
 
   kbVersion      Int       @default(0)
   lastIngestedAt DateTime?
@@ -709,7 +711,7 @@ model ContentItem {
 model StoredFile {
   id           String   @id @map("_id")
   hotelId      String
-  kind         String // image | pdf
+  kind         String // image | pdf | video
   mimeType     String
   size         Int
   originalName String
@@ -1040,6 +1042,62 @@ model InstagramPost {
 
   @@index([hotelId, productId])
   @@map("instagram_posts")
+}
+
+/// Shops only. Hashtags added to every AI caption draft, and where a failed
+/// scheduled post is reported on WhatsApp.
+type ShopPostSettings {
+  hashtags              String[]
+  /// The owner's own WhatsApp number (digits with country code). Null: no WhatsApp alert.
+  alertPhone            String?
+  /// An approved template on the shop's WhatsApp account, with two body
+  /// variables: the product code and the reason. Null: no WhatsApp alert.
+  alertTemplate         String?
+  alertTemplateLanguage String?
+}
+
+/// A photo post the shop makes on Instagram from the dashboard: now or later.
+/// The song on a Reel: a track from Instagram's music for apps (Audio API).
+type PostMusic {
+  audioId    String
+  title      String
+  artist     String?
+  durationMs Int
+  coverUrl   String?
+}
+
+model InstagramPublish {
+  id            String    @id @map("_id")
+  hotelId       String
+  productId     String?
+  /// The cropped JPEG Instagram fetches (a StoredFile, served from /media).
+  imageFileId   String
+  /// photo | reel. A reel is the photo as a silent video with a song from Instagram's music.
+  kind          String    @default("photo")
+  music         PostMusic?
+  /// A reel's length: 7, 15 or 30.
+  reelSeconds   Int?
+  /// The rendered MP4 (a StoredFile), made from imageFileId; cleared when the length changes.
+  videoFileId   String?
+  caption       String
+  /// scheduled | publishing | published | failed | cancelled
+  status        String
+  scheduledFor  DateTime
+  /// Instagram's container, kept so a retry never makes a second one.
+  containerId   String?
+  mediaId       String?
+  permalink     String?
+  publishedAt   DateTime?
+  attempts      Int       @default(0)
+  lastError     String?
+  /// When the owner saw the failure on the Posts page.
+  failureSeenAt DateTime?
+  createdBy     String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([hotelId, status, scheduledFor])
+  @@map("instagram_publishes")
 }
 
 model AiUsage {

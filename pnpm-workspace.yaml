@@ -5,3 +5,4 @@ allowBuilds:
   '@sentry/cli': true
   esbuild: true
   mongodb-memory-server: true
+  ffmpeg-static: true
