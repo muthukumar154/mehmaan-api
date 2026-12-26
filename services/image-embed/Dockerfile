@@ -12,7 +12,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --index-url https://download.pytorch.org/whl/cpu torch \
+# torch and torchvision come as a matched pair from the CPU index. Left to
+# open_clip, torchvision comes from PyPI built for a newer torch, and import
+# fails with "operator torchvision::nms does not exist".
+RUN pip install --index-url https://download.pytorch.org/whl/cpu \
+      torch==2.16.0 torchvision==0.29.2 \
  && pip install -r requirements.txt
 
 # Download the model at build time: start-up never needs the internet.
