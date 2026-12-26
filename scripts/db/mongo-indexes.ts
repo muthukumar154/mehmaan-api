@@ -172,6 +172,22 @@ const RAW_INDEXES: RawIndex[] = [
     name: 'instagram_publishes_hotelId_status_scheduledFor_idx',
     key: { hotelId: 1, status: 1, scheduledFor: 1 },
   },
+  {
+    collection: 'call_logs',
+    name: 'call_logs_hotelId_callId_key',
+    key: { hotelId: 1, callId: 1 },
+    unique: true,
+  },
+  {
+    collection: 'call_logs',
+    name: 'call_logs_hotelId_startedAt_idx',
+    key: { hotelId: 1, startedAt: 1 },
+  },
+  {
+    collection: 'call_logs',
+    name: 'call_logs_startedAt_idx',
+    key: { startedAt: 1 },
+  },
 ];
 
 async function listIndexes(collection: string): Promise<ExistingIndex[]> {

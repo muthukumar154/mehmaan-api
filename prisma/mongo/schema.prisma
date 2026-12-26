@@ -253,6 +253,8 @@ model Hotel {
   orderPolicy   ShopOrderPolicy?
   /// Shops only: defaults for posts made from the dashboard.
   postSettings  ShopPostSettings?
+  /// WhatsApp calls answered by the voice agent. Null: off.
+  voiceSettings ShopVoiceSettings?
 
   kbVersion      Int       @default(0)
   lastIngestedAt DateTime?
@@ -1046,6 +1048,11 @@ model InstagramPost {
 
 /// Shops only. Hashtags added to every AI caption draft, and where a failed
 /// scheduled post is reported on WhatsApp.
+type ShopVoiceSettings {
+  /// Answer WhatsApp calls with the AI voice agent.
+  enabled Boolean @default(false)
+}
+
 type ShopPostSettings {
   hashtags              String[]
   /// The owner's own WhatsApp number (digits with country code). Null: no WhatsApp alert.
@@ -1227,4 +1234,48 @@ model OrderEvent {
 
   @@index([orderId, createdAt])
   @@map("order_events")
+}
+
+// ── Voice calls ───────────────────────────────────────────────────────
+
+/// One line of a call, as Gemini transcribed it.
+type CallLine {
+  /// caller | assistant
+  who  String
+  text String
+}
+
+/// A WhatsApp call the customer made, answered (or not) by the voice agent.
+model CallLog {
+  id              String     @id @map("_id")
+  hotelId         String
+  /// WhatsApp's call id (wacid…).
+  callId          String
+  waId            String
+  callerName      String?
+  conversationId  String?
+  /// answered | not_answered | failed
+  outcome         String
+  /// Why it was not answered, or what went wrong.
+  reason          String?
+  startedAt       DateTime
+  endedAt         DateTime?
+  durationSeconds Int?
+  transcript      CallLine[]
+  /// Tools the agent called, in order.
+  tools           String[]
+  /// Products looked up during the call.
+  productCodes    String[]
+  orderId         String?
+  orderCode       String?
+  /// What the caller needs from the owner; null when nothing.
+  handOff         String?
+  /// sent | none | failed
+  followUp        String?
+  createdAt       DateTime   @default(now())
+
+  @@unique([hotelId, callId])
+  @@index([hotelId, startedAt])
+  @@index([startedAt])
+  @@map("call_logs")
 }

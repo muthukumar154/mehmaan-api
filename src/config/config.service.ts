@@ -176,6 +176,15 @@ export class ConfigService {
     return clean(this.env.OPENAI_API_KEY);
   }
 
+  /** Calls answered by voice: the Gemini Live model and the free-tier limits. */
+  get voice(): { model: string; dailyCalls: number; maxConcurrent: number } {
+    return {
+      model: this.env.VOICE_LIVE_MODEL,
+      dailyCalls: this.env.VOICE_DAILY_CALLS,
+      maxConcurrent: this.env.VOICE_MAX_CONCURRENT,
+    };
+  }
+
   get geminiApiKey(): string | undefined {
     return clean(this.env.GEMINI_API_KEY);
   }
