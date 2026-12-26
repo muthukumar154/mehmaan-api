@@ -21,11 +21,15 @@ const BATCH = 16;
  * Photos as vectors, from the photo model service (services/image-embed).
  * Unit length, so the dot product of two is their cosine.
  */
+const ONLINE_CHECK_MS = 15_000;
+const HEALTH_TIMEOUT_MS = 3_000;
+
 @Injectable()
 export class ImageEmbeddingsService {
   private readonly logger = new Logger(ImageEmbeddingsService.name);
 
   private current: { model: string; at: number } | null = null;
+  private lastCheck: { online: boolean; at: number } | null = null;
 
   constructor(private readonly config: ConfigService) {}
 
@@ -41,6 +45,30 @@ export class ImageEmbeddingsService {
     const { model } = (await response.json()) as { model: string };
     this.current = { model, at: Date.now() };
     return model;
+  }
+
+  /**
+   * Whether the service answers now (checked again after 15 seconds). For
+   * telling the owner photo search is offline; `model()` is cached far longer.
+   */
+  async online(): Promise<boolean> {
+    if (this.lastCheck && Date.now() - this.lastCheck.at < ONLINE_CHECK_MS) {
+      return this.lastCheck.online;
+    }
+    const service = this.config.imageEmbed;
+    let online = false;
+    if (service) {
+      try {
+        const response = await fetch(`${service.url}/health`, {
+          signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+        });
+        online = response.ok;
+      } catch {
+        online = false;
+      }
+    }
+    this.lastCheck = { online, at: Date.now() };
+    return online;
   }
 
   /** False when no service is set: photos are then not read at all. */
