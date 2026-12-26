@@ -25,8 +25,17 @@ export class ProductSearchQueue {
 
   /** Both searches: by words and meaning, and by photo. */
   async changed(hotelId: string): Promise<void> {
+    await this.queue(hotelId, [PRODUCT_SEARCH_JOB, PRODUCT_IMAGE_JOB]);
+  }
+
+  /** Search by photo only: photos that could not be read before. */
+  async photosMissing(hotelId: string): Promise<void> {
+    await this.queue(hotelId, [PRODUCT_IMAGE_JOB]);
+  }
+
+  private async queue(hotelId: string, types: string[]): Promise<void> {
     const window = Math.floor(Date.now() / WINDOW_MS);
-    for (const type of [PRODUCT_SEARCH_JOB, PRODUCT_IMAGE_JOB]) {
+    for (const type of types) {
       try {
         await this.jobs.enqueue({
           type,

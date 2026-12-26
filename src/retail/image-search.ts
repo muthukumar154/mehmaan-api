@@ -99,6 +99,9 @@ export type PhotoSearch =
   /** Not read: no service, it failed, or the day's searches are used up. */
   | { ok: false; reason: 'off' | 'failed' | 'limit' };
 
+/** How often `status` may ask again for photos that are still missing. */
+const RETRY_MS = 120_000;
+
 const jobSchema = z.object({ hotelId: z.string().min(1) });
 
 @Injectable()
@@ -108,6 +111,8 @@ export class ImageSearchService implements OnModuleInit {
     string,
     { loadedAt: number; byId: Map<string, StoredImageVector> }
   >();
+  /** When a sync was last asked for from `status`, per shop. */
+  private readonly retried = new Map<string, number>();
   /** One read per shop at a time, however many photos arrive together. */
   private readonly loading = new Map<string, Promise<Map<string, StoredImageVector>>>();
 
@@ -212,16 +217,32 @@ export class ImageSearchService implements OnModuleInit {
     return made;
   }
 
-  /** Products with photos, and how many of them can be found by photo now. */
-  async status(shopId: string): Promise<{ enabled: boolean; products: number; ready: number }> {
+  /**
+   * Products with photos, how many can be found by photo now, and whether the
+   * photo service answers. With the service up and photos missing (a sync gave
+   * up while it was down), a sync is asked for again, at most every 2 minutes.
+   */
+  async status(
+    shopId: string,
+  ): Promise<{ enabled: boolean; online: boolean; products: number; ready: number }> {
     const products = (await this.products.visible(shopId)).filter((p) => p.photoFileIds.length);
-    if (!this.enabled) return { enabled: false, products: products.length, ready: 0 };
-    const model = await this.embeddings.model().catch(() => null);
+    if (!this.enabled)
+      return { enabled: false, online: false, products: products.length, ready: 0 };
+    const online = await this.embeddings.online();
+    const model = online ? await this.embeddings.model().catch(() => null) : null;
     const saved = new Map((await this.vectors.models(shopId)).map((row) => [row.id, row.model]));
     const ready = products.filter((product) =>
       product.photoFileIds.some((id) => saved.has(id) && (!model || saved.get(id) === model)),
     ).length;
-    return { enabled: true, products: products.length, ready };
+    if (online && ready < products.length) this.retry(shopId);
+    return { enabled: true, online, products: products.length, ready };
+  }
+
+  private retry(shopId: string): void {
+    const last = this.retried.get(shopId) ?? 0;
+    if (Date.now() - last < RETRY_MS) return;
+    this.retried.set(shopId, Date.now());
+    void this.queue.photosMissing(shopId);
   }
 
   /**

@@ -73,13 +73,20 @@ void test('sure, similar or none', () => {
 
 // ── The photo vectors ───────────────────────────────────────────────────
 
-function service(options: { products: CatalogueProduct[]; model?: string; used?: number }) {
+function service(options: {
+  products: CatalogueProduct[];
+  model?: string;
+  used?: number;
+  online?: boolean;
+}) {
   const rows = new Map<string, { id: string; model: string; vector: number[] }>();
   const embedded: string[] = [];
   let used = options.used ?? 0;
   const reads = { count: 0 };
+  const queued: string[] = [];
   const embeddings = {
     enabled: true,
+    online: () => Promise.resolve(options.online ?? true),
     model: () => Promise.resolve(options.model ?? 'm'),
     embed: (photo: { bytes: Buffer }) =>
       photo.bytes.toString() === 'down'
@@ -119,10 +126,16 @@ function service(options: { products: CatalogueProduct[]; model?: string; used?:
     vectors as never,
     files as never,
     { add: () => Promise.resolve(++used) } as never,
-    { changed: () => Promise.resolve() } as never,
+    {
+      changed: () => Promise.resolve(),
+      photosMissing: (shop: string) => {
+        queued.push(shop);
+        return Promise.resolve();
+      },
+    } as never,
     { stream: (key: string) => Promise.resolve(Readable.from([Buffer.from(key)])) } as never,
   );
-  return { search, rows, embedded, reads };
+  return { search, rows, embedded, reads, queued };
 }
 
 void test('the vectors are read once; a sync keeps the copy current instead of dropping it', async () => {
@@ -147,6 +160,29 @@ void test('the vectors are read once; a sync keeps the copy current instead of d
   assert.equal(after.timings?.cached, true);
 });
 
+void test('status says when the photo service is offline, and asks again for missing photos once it is back', async () => {
+  const products = [product('p1', ['a']), product('p2', ['b'])];
+  const down = service({ products, online: false });
+  assert.deepEqual(await down.search.status('s1'), {
+    enabled: true,
+    online: false,
+    products: 2,
+    ready: 0,
+  });
+  assert.equal(down.queued.length, 0, 'nothing is queued while the service is down');
+
+  const up = service({ products });
+  const first = await up.search.status('s1');
+  assert.equal(first.online, true);
+  await up.search.status('s1');
+  assert.deepEqual(up.queued, ['s1'], 'one sync, not one per status check');
+
+  await up.search.sync('s1');
+  up.queued.length = 0;
+  assert.equal((await up.search.status('s1')).ready, 2);
+  assert.equal(up.queued.length, 0, 'all ready: nothing to ask for');
+});
+
 void test('each photo is made a vector once; removed photos are forgotten', async () => {
   const products = [product('a', ['f1', 'f2']), product('b', ['f3'])];
   const { search, rows, embedded } = service({ products });
@@ -156,7 +192,12 @@ void test('each photo is made a vector once; removed photos are forgotten', asyn
   assert.equal(await search.sync('s1'), 1);
   assert.deepEqual(embedded, ['f1', 'f2', 'f3', 'f4']);
   assert.deepEqual([...rows.keys()].sort(), ['f1', 'f2', 'f4']);
-  assert.deepEqual(await search.status('s1'), { enabled: true, products: 2, ready: 2 });
+  assert.deepEqual(await search.status('s1'), {
+    enabled: true,
+    online: true,
+    products: 2,
+    ready: 2,
+  });
 });
 
 void test('a new photo model makes every vector again', async () => {
