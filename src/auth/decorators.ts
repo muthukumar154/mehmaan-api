@@ -21,7 +21,8 @@ export const RequirePermission = (permission: Permission) =>
 export const HotelScoped = () => SetMetadata(HOTEL_SCOPED_KEY, true);
 
 /**
- * The route exists only for businesses of this industry; any other business
+ * The route exists only for businesses of these industries; any other business
  * gets a 404. Works together with @HotelScoped(), which resolves the business.
  */
-export const ForIndustry = (industry: Industry) => SetMetadata(INDUSTRY_KEY, industry);
+export const ForIndustry = (...industries: [Industry, ...Industry[]]) =>
+  SetMetadata(INDUSTRY_KEY, industries);

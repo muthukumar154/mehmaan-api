@@ -31,6 +31,7 @@ export const inboundJobSchema = z.object({
   /** A tapped reply button / list row, resolved against the sent message. */
   choiceId: z.string().nullable().default(null),
   replyToProviderMessageId: z.string().nullable().default(null),
+  location: z.object({ lat: z.number(), lng: z.number(), label: z.string().nullable() }).nullish(),
 });
 
 export type InboundJobPayload = z.infer<typeof inboundJobSchema>;
@@ -74,6 +75,7 @@ export function toInboundJobPayload(hotelId: string, message: InboundMessage): I
     rawType: message.rawType,
     choiceId: message.choiceId,
     replyToProviderMessageId: message.replyToProviderMessageId,
+    location: message.location ?? null,
   };
 }
 
@@ -110,5 +112,6 @@ export function toInboundTurn(payload: InboundJobPayload): InboundTurn {
     rawType: payload.rawType,
     choiceId: payload.choiceId,
     replyToProviderMessageId: payload.replyToProviderMessageId,
+    location: payload.location ?? null,
   };
 }

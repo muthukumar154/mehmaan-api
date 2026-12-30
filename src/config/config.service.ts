@@ -27,8 +27,16 @@ export class ConfigService {
     return this.env.PORT;
   }
 
+  /**
+   * Public address of this API, used for webhook and media links. Locally it is
+   * the ngrok tunnel the dev launcher started; on a server, APP_BASE_URL.
+   */
   get appBaseUrl(): string {
-    return clean(this.env.APP_BASE_URL) ?? `http://localhost:${this.port}`;
+    const tunnel = this.isProduction ? undefined : clean(this.env.PUBLIC_TUNNEL_URL);
+    return (tunnel ?? clean(this.env.APP_BASE_URL) ?? `http://localhost:${this.port}`).replace(
+      /\/+$/,
+      '',
+    );
   }
 
   /** Local disk folder for uploaded content files (dev storage). */
@@ -63,6 +71,11 @@ export class ConfigService {
    * which is the web app in every environment we run, then to the local dev
    * port. Never the API base: an enquiry email must not link to the API host.
    */
+  /** The real-estate desk, for links in lead emails. */
+  get realtyWebUrl(): string {
+    return clean(this.env.REALTY_WEB_URL) ?? this.webBaseUrl;
+  }
+
   get webBaseUrl(): string {
     return clean(this.env.WEB_BASE_URL) ?? this.corsOrigins[0] ?? 'http://localhost:3001';
   }

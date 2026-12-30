@@ -16,6 +16,7 @@ import { ModelService, type CompletionResult } from '../llm/model.service';
 import { completeStructured } from '../llm/structured';
 import { industryOf } from '../hotels/industry';
 import { RetailTurnService } from '../retail/retail-turn.service';
+import { RealtyTurnService } from '../realty/chat/realty-turn.service';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { MessageRepository } from '../prisma/mongo/repositories/message.repository';
 import { buildReplyPrompt, type PromptTurn } from '../agent/prompt';
@@ -83,6 +84,8 @@ export interface TurnInput {
   photo?: (() => Promise<ImagePhoto | null>) | null;
   /** Shops on Instagram: the shop's post or reel the customer shared. */
   sharedPostId?: string | null;
+  /** Real estate: a location pin the customer sent, to search near. */
+  location?: { lat: number; lng: number; label: string | null } | null;
 }
 
 export interface RetrievedContext {
@@ -152,6 +155,7 @@ export class ConversationTurnService {
     @Optional() private readonly answerCache?: AnswerCacheService,
     @Optional() private readonly judge?: ReplyJudgeService,
     @Optional() private readonly retail?: RetailTurnService,
+    @Optional() private readonly realty?: RealtyTurnService,
   ) {}
 
   /**
@@ -217,10 +221,13 @@ export class ConversationTurnService {
    */
   private async runFor(input: TurnInput, trace: Observation): Promise<TurnResult> {
     if (industryOf(input.hotel) === 'hotel') return this.runTurn(input, trace);
-    if (!this.retail) throw new ServiceUnavailableException('The assistant is not available.');
+    // Real estate has its own flow; a shop must never get it, nor the other way round.
+    const flow = industryOf(input.hotel) === 'realty' ? this.realty : this.retail;
+    if (!flow) throw new ServiceUnavailableException('The assistant is not available.');
     // A photo has no words: name it, so photo turns can be found in Langfuse.
     if (input.photo && !input.text.trim()) trace.update({ input: '[photo]' });
-    const result = await this.retail.run(input);
+    if (input.location && !input.text.trim()) trace.update({ input: '[location]' });
+    const result = await flow.run(input);
     trace.update({
       output: result.reply,
       metadata: {

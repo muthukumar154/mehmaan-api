@@ -118,11 +118,12 @@ export class PermissionGuard implements CanActivate {
   }
 
   private checkIndustry(context: ExecutionContext, hotel: Hotel): void {
-    const industry = this.reflector.getAllAndOverride<Industry>(INDUSTRY_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (industry && industryOf(hotel) !== industry) {
+    const industries = this.reflector.getAllAndOverride<Industry[] | Industry | undefined>(
+      INDUSTRY_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    const allowed = industries === undefined ? null : [industries].flat();
+    if (allowed && !allowed.includes(industryOf(hotel))) {
       throw new NotFoundException('Not available for this business.');
     }
   }

@@ -175,6 +175,12 @@ export class ContentRepository {
       select: { photoFileIds: true },
     });
     for (const product of products) for (const id of product.photoFileIds) used.add(id);
+    // And a real-estate business's listing photos.
+    const listings = await this.client.listing.findMany({
+      where: { hotelId: { in: [...new Set(linked.map((file) => file.hotelId))] } },
+      select: { photoFileIds: true },
+    });
+    for (const listing of listings) for (const id of listing.photoFileIds) used.add(id);
     // And photos (and Reel videos) of Instagram posts made from the dashboard, scheduled or done.
     const posts = await this.client.instagramPublish.findMany({
       where: {

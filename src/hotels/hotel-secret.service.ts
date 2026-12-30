@@ -34,6 +34,7 @@ export const SECRET_KEYS = {
   'djubo.apiKey': { column: 'djuboApiKey', sensitive: true },
   'djubo.hotelId': { column: 'djuboHotelId', sensitive: false },
   'djubo.taHotelId': { column: 'djuboTaHotelId', sensitive: false },
+  'supabase.listingsKey': { column: 'supabaseListingsKey', sensitive: true },
 } as const;
 
 export type SecretKey = keyof typeof SECRET_KEYS;

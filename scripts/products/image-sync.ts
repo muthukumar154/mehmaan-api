@@ -11,6 +11,7 @@ import { ImageEmbeddingsService } from '../../src/llm/image-embeddings.service';
 import { AiUsageRepository } from '../../src/prisma/mongo/repositories/ai-usage.repository';
 import { ContentRepository } from '../../src/prisma/mongo/repositories/content.repository';
 import { HotelRepository } from '../../src/prisma/mongo/repositories/hotel.repository';
+import { ListingRepository } from '../../src/prisma/mongo/repositories/listing.repository';
 import { ProductImageVectorRepository } from '../../src/prisma/mongo/repositories/product-image-vector.repository';
 import { ProductRepository } from '../../src/prisma/mongo/repositories/product.repository';
 import { ImageSearchService } from '../../src/retail/image-search';
@@ -42,11 +43,15 @@ async function main(): Promise<void> {
     new AiUsageRepository(),
     { changed: () => Promise.resolve() } as never,
     storage,
+    undefined,
+    new ListingRepository(),
   );
 
   const shops = slug
     ? [await hotels.findBySlug(slug)].filter((shop) => shop !== null)
-    : (await hotels.list({ take: 10_000 })).filter((shop) => industryOf(shop) === 'retail');
+    : (await hotels.list({ take: 10_000 })).filter((shop) =>
+        ['retail', 'realty'].includes(industryOf(shop)),
+      );
   if (slug && !shops.length) throw new Error(`No shop with slug "${slug}".`);
   console.log(`Photo search for ${shops.length} shops (${await embeddings.model()})\n`);
 
@@ -55,11 +60,18 @@ async function main(): Promise<void> {
     try {
       const started = Date.now();
       const made = await search.sync(shop.id);
-      const { products, ready } = await search.status(shop.id);
       const seconds = ((Date.now() - started) / 1000).toFixed(1);
-      console.log(
-        `${shop.slug}: ${made} photos in ${seconds}s, ${ready}/${products} products ready`,
-      );
+      if (industryOf(shop) === 'realty') {
+        const { listings, ready } = await search.listingStatus(shop.id);
+        console.log(
+          `${shop.slug}: ${made} photos in ${seconds}s, ${ready}/${listings} listings ready`,
+        );
+      } else {
+        const { products, ready } = await search.status(shop.id);
+        console.log(
+          `${shop.slug}: ${made} photos in ${seconds}s, ${ready}/${products} products ready`,
+        );
+      }
     } catch (error) {
       failed += 1;
       console.error(`${shop.slug}: failed: ${(error as Error).message}`);

@@ -180,6 +180,23 @@ export function photoCaptionPrompt(lang: Lang): string {
   ].join('\n');
 }
 
+/**
+ * For a real-estate listing's post. Unlike a shop's, the price may be shown:
+ * it comes from the listing itself, and buyers expect it in property posts.
+ */
+export function listingCaptionPrompt(lang: Lang): string {
+  return [
+    "You write Instagram captions for an Indian real-estate business's property posts.",
+    LANG_RULE[lang],
+    'Return JSON: {"caption": string, "hashtags": string[]}.',
+    'caption: 3 to 6 short lines. Open with a hook (the kind of home and the area), then the size, the price or rent exactly as given, and two or three highlights. Use at most 4 emojis.',
+    'Only use facts given. Never invent a price, an area, amenities, approvals or nearby places.',
+    'Never mention the property owner, and do not write the map link or the full street address; the locality and city are enough.',
+    'Do not write hashtags or the listing code in caption; they are added after it.',
+    'hashtags: 5 to 10 relevant ones (the city, the locality, the kind of property), lower case, without spaces, each starting with #.',
+  ].join('\n');
+}
+
 export const captionAnswerSchema = z.object({
   caption: z.string().min(1).max(1_500),
   hashtags: z.array(z.string().max(60)).max(20),
@@ -214,6 +231,12 @@ export function captionFacts(product: CaptionProduct): string {
     .join('\n');
 }
 
+const DETAILS_LINE: Record<Lang, (code: string) => string> = {
+  en: (code) => `DM "${code}" for details and a site visit 📩`,
+  hinglish: (code) => `Details aur site visit ke liye DM karein "${code}" 📩`,
+  tanglish: (code) => `Details-um site visit-um ku DM pannunga "${code}" 📩`,
+};
+
 const DM_LINE: Record<Lang, (code: string) => string> = {
   en: (code) => `DM "${code}" to order 📩`,
   hinglish: (code) => `Order ke liye DM karein "${code}" 📩`,
@@ -232,6 +255,8 @@ export function finishCaption(input: {
   lang: Lang;
   shopHashtags: string[];
   suggested: string[];
+  /** A real-estate listing: the price stays, and the DM line asks for details. */
+  listing?: boolean;
 }): string {
   const clean = (tag: string) => {
     // A phrase with spaces is not one hashtag; it is dropped, not glued together.
@@ -248,9 +273,10 @@ export function finishCaption(input: {
   }
   // Hashtags the model slipped into the text count towards the limit too.
   // The owner's rule: no prices in captions, even if the model wrote one.
-  const body = withoutPrices(input.text);
+  const body = input.listing ? input.text.trim() : withoutPrices(input.text);
   const room = Math.max(0, HASHTAG_MAX - hashtagsOf(body).length);
-  const head = input.code ? `${body}\n\n${DM_LINE[input.lang](input.code)}` : body;
+  const line = input.listing ? DETAILS_LINE : DM_LINE;
+  const head = input.code ? `${body}\n\n${line[input.lang](input.code)}` : body;
   let caption = head;
   for (const tag of tags.slice(0, room)) {
     const next = caption === head ? `${caption}\n\n${tag}` : `${caption} ${tag}`;

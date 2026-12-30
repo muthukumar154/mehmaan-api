@@ -32,6 +32,6 @@ import { ProductsService } from './products.service';
     InstagramPostImportService,
     { provide: INSTAGRAM_MEDIA, useClass: CloudInstagramMedia },
   ],
-  exports: [ProductsService, ProductSearchService, ImageSearchService],
+  exports: [ProductsService, ProductSearchService, ImageSearchService, ProductSearchQueue],
 })
 export class ProductsModule {}

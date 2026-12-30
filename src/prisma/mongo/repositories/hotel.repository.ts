@@ -1,13 +1,33 @@
 import { Injectable } from '@nestjs/common';
 import type { Hotel, Prisma } from '../../../generated/prisma-mongo';
+import { previousSlugsAfter } from '../../../hotels/slug';
 import { mongoClient } from '../../mongo.client';
 
 @Injectable()
 export class HotelRepository {
   private readonly client = mongoClient;
 
-  findBySlug(slug: string): Promise<Hotel | null> {
-    return this.client.hotel.findUnique({ where: { slug } });
+  /** The business at this address, or the one that had it before it was changed. */
+  async findBySlug(slug: string): Promise<Hotel | null> {
+    return (
+      (await this.client.hotel.findUnique({ where: { slug } })) ??
+      this.client.hotel.findFirst({ where: { previousSlugs: { has: slug } } })
+    );
+  }
+
+  /** Moves a business (and its auth organization) to a new address, keeping the old one. */
+  async changeSlug(hotel: Hotel, slug: string): Promise<Hotel> {
+    const [updated] = await this.client.$transaction([
+      this.client.hotel.update({
+        where: { id: hotel.id },
+        data: {
+          slug,
+          previousSlugs: previousSlugsAfter(hotel.previousSlugs ?? [], hotel.slug, slug),
+        },
+      }),
+      this.client.organization.update({ where: { id: hotel.organizationId }, data: { slug } }),
+    ]);
+    return updated;
   }
 
   /**

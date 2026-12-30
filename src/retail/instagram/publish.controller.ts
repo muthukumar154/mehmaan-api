@@ -31,17 +31,18 @@ const listSchema = z.object({
   tab: z.enum(['scheduled', 'published', 'failed']).default('scheduled'),
 });
 
-/** From a product's facts, or from the photo for a post with no product: one of the two. */
+/** From a product's or a listing's facts, or from the photo alone: exactly one of them. */
 export const captionSchema = z
   .object({
     productId: z.string().min(1).max(64).optional(),
+    listingId: z.string().min(1).max(64).optional(),
     imageFileId: fileId.optional(),
     lang: z.enum(['en', 'hinglish', 'tanglish']).nullish(),
   })
   .strict()
   .refine(
-    (body) => Boolean(body.productId) !== Boolean(body.imageFileId),
-    'Give a product or a photo to draft from.',
+    (body) => [body.productId, body.listingId, body.imageFileId].filter(Boolean).length === 1,
+    'Give a product, a listing or a photo to draft from.',
   );
 
 /** A song from Instagram's music, and the Reel's length: the post then goes out as a Reel. */
@@ -58,6 +59,8 @@ export const createSchema = z
   .object({
     /** Null or missing: a plain photo post. */
     productId: z.string().min(1).max(64).nullish(),
+    /** Real estate: the listing the post shows. */
+    listingId: z.string().min(1).max(64).nullish(),
     imageFileId: fileId,
     caption: z.string().max(CAPTION_MAX),
     /** Missing or null: post now. */
@@ -65,7 +68,8 @@ export const createSchema = z
     /** Missing or null: a photo post. */
     reel: reelSchema.nullish(),
   })
-  .strict();
+  .strict()
+  .refine((body) => !(body.productId && body.listingId), 'A post shows a product or a listing.');
 
 /** Exported for tests. */
 export const productSchema = z.object({ productId: z.string().min(1).max(64).nullable() });
@@ -116,10 +120,13 @@ const settingsSchema = z
   })
   .strict();
 
-/** The Posts page: photo posts and photo-with-music Reels to the shop's Instagram. Owners only. */
+/**
+ * The Posts page: photo posts and photo-with-music Reels to the business's
+ * Instagram. Owners only. Shops post products; real estate posts listings.
+ */
 @Controller('api/hotels/:slug/posts')
 @HotelScoped()
-@ForIndustry('retail')
+@ForIndustry('retail', 'realty')
 export class InstagramPublishController {
   constructor(
     private readonly publish: InstagramPublishService,
@@ -182,7 +189,9 @@ export class InstagramPublishController {
   ) {
     const source = body.productId
       ? { productId: body.productId }
-      : { imageFileId: body.imageFileId as string };
+      : body.listingId
+        ? { listingId: body.listingId }
+        : { imageFileId: body.imageFileId as string };
     return this.publish.draftCaption(shop, source, body.lang ?? null);
   }
 
@@ -210,6 +219,7 @@ export class InstagramPublishController {
   ) {
     const post = await this.publish.create(shop, actor.userId, {
       productId: body.productId ?? null,
+      listingId: body.listingId ?? null,
       imageFileId: body.imageFileId,
       caption: body.caption,
       scheduledFor: body.scheduledFor ?? null,
@@ -217,6 +227,7 @@ export class InstagramPublishController {
     });
     await this.record(shop, actor, body.reel ? 'post.reel.create' : 'post.create', post.id, {
       productId: body.productId ?? null,
+      listingId: body.listingId ?? null,
       ...(body.reel ? { audioId: body.reel.audioId, seconds: body.reel.seconds } : {}),
       scheduledFor: post.scheduledFor,
       now: !body.scheduledFor,
@@ -243,6 +254,7 @@ export class InstagramPublishController {
 
   /** Sets, changes or clears the product a post shows (published ones are linked at once). */
   @Put(':id/product')
+  @ForIndustry('retail')
   @RequirePermission('product:manage')
   async setProduct(
     @CurrentHotel() shop: Hotel,

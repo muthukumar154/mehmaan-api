@@ -16,6 +16,11 @@ import { EmailOutboxRepository } from '../prisma/mongo/repositories/outbox.repos
 import { renderInquiryEmail, inquiryEmailSchema, type InquiryEmailData } from './inquiry-email';
 import { orderEmailSchema, renderOrderEmail, type OrderEmailData } from './order-email';
 import {
+  realtyLeadEmailSchema,
+  renderRealtyLeadEmail,
+  type RealtyLeadEmailData,
+} from './realty-lead-email';
+import {
   postFailedEmailSchema,
   renderPostFailedEmail,
   type PostFailedEmailData,
@@ -201,6 +206,40 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     });
   }
 
+  /**
+   * A real-estate lead qualified, or asked to be called back. The key makes
+   * each event one email: `realty-lead:<lead>` once, a callback once per ask.
+   */
+  async notifyRealtyLead(input: {
+    hotel: Hotel;
+    key: string;
+    data: Omit<RealtyLeadEmailData, 'businessName' | 'leadsUrl' | 'chatUrl'>;
+    conversationId: string | null;
+  }): Promise<EmailOutbox | null> {
+    const to = [input.hotel.contact?.email?.trim()].filter((value): value is string =>
+      Boolean(value),
+    );
+    if (!to.length) {
+      this.logger.warn(`Business ${input.hotel.slug} has no contact email; lead not emailed.`);
+      return null;
+    }
+    const base = this.config.realtyWebUrl.replace(/\/+$/, '');
+    const data: RealtyLeadEmailData = {
+      ...input.data,
+      businessName: input.hotel.name,
+      leadsUrl: `${base}/leads`,
+      chatUrl: input.conversationId ? `${base}/inbox/${input.conversationId}` : null,
+    };
+    return this.outbox.enqueue({
+      hotelId: input.hotel.id,
+      to,
+      subject: renderRealtyLeadEmail(data).subject,
+      templateId: `realty-${data.kind}`,
+      payload: data,
+      idempotencyKey: input.key,
+    });
+  }
+
   /** Sends due rows. Exposed so an eval or an ops script can drive it directly. */
   async drain(): Promise<void> {
     if (this.busy || !this.config.isSmtpConfigured) return;
@@ -230,13 +269,16 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     const isOrder = email.templateId.startsWith('order-');
     const isPost = email.templateId === 'instagram-post-failed';
     const isCall = email.templateId === 'voice-call-handoff';
-    const parsed = isOrder
-      ? orderEmailSchema.safeParse(email.payload)
-      : isPost
-        ? postFailedEmailSchema.safeParse(email.payload)
-        : isCall
-          ? callHandOffEmailSchema.safeParse(email.payload)
-          : inquiryEmailSchema.safeParse(email.payload);
+    const isRealty = email.templateId.startsWith('realty-');
+    const parsed = isRealty
+      ? realtyLeadEmailSchema.safeParse(email.payload)
+      : isOrder
+        ? orderEmailSchema.safeParse(email.payload)
+        : isPost
+          ? postFailedEmailSchema.safeParse(email.payload)
+          : isCall
+            ? callHandOffEmailSchema.safeParse(email.payload)
+            : inquiryEmailSchema.safeParse(email.payload);
     if (!parsed.success) {
       await this.outbox.markFailed({
         id: email.id,
@@ -249,15 +291,17 @@ export class MailService implements OnApplicationBootstrap, OnApplicationShutdow
     }
 
     try {
-      const rendered = isOrder
-        ? renderOrderEmail(parsed.data as OrderEmailData)
-        : isPost
-          ? renderPostFailedEmail(parsed.data as PostFailedEmailData)
-          : isCall
-            ? renderCallHandOffEmail(parsed.data as CallHandOffEmailData)
-            : email.templateId === 'inquiry-ready'
-              ? renderInquiryEmail(parsed.data as InquiryEmailData)
-              : { subject: email.subject, text: '', html: '' };
+      const rendered = isRealty
+        ? renderRealtyLeadEmail(parsed.data as RealtyLeadEmailData)
+        : isOrder
+          ? renderOrderEmail(parsed.data as OrderEmailData)
+          : isPost
+            ? renderPostFailedEmail(parsed.data as PostFailedEmailData)
+            : isCall
+              ? renderCallHandOffEmail(parsed.data as CallHandOffEmailData)
+              : email.templateId === 'inquiry-ready'
+                ? renderInquiryEmail(parsed.data as InquiryEmailData)
+                : { subject: email.subject, text: '', html: '' };
 
       await this.transport().sendMail({
         from: this.config.smtp.from,

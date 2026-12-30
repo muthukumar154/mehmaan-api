@@ -29,7 +29,10 @@ import {
 } from '../../prisma/mongo/repositories/instagram-publish.repository';
 import { InstagramPostRepository } from '../../prisma/mongo/repositories/instagram-post.repository';
 import { OutboxJobRepository } from '../../prisma/mongo/repositories/outbox.repository';
+import { ListingRepository } from '../../prisma/mongo/repositories/listing.repository';
 import { ProductRepository } from '../../prisma/mongo/repositories/product.repository';
+import { publicListing } from '../../realty/listings/listing-types';
+import { detailText } from '../../realty/chat/replies';
 import { WHATSAPP_TRANSPORT, type WhatsAppTransport } from '../../whatsapp/transport';
 import type { Lang } from '../language';
 import { indianDay } from '../products/photo-details.service';
@@ -50,6 +53,7 @@ import {
   photoCaptionPrompt,
   CONTAINER_WAIT,
   finishCaption,
+  listingCaptionPrompt,
   photoProblem,
   REEL_CONTAINER_WAIT,
   reelProblem,
@@ -97,6 +101,8 @@ export interface PostView {
   id: string;
   status: PublishStatus;
   product: { id: string; code: string; name: string } | null;
+  /** Real estate: the listing the post shows. */
+  listing: { id: string; code: string; title: string } | null;
   imageUrl: string;
   caption: string;
   scheduledFor: string;
@@ -128,12 +134,14 @@ export interface ReelInput {
   seconds: number;
 }
 
-/** What a caption is drafted from: a product's facts, or the photo alone. */
-export type CaptionSource = { productId: string } | { imageFileId: string };
+/** What a caption is drafted from: a product's or a listing's facts, or the photo alone. */
+export type CaptionSource = { productId: string } | { listingId: string } | { imageFileId: string };
 
 export interface PostInput {
   /** Null: a plain photo post (an offer, new arrivals, a greeting). */
   productId: string | null;
+  /** Real estate: the listing the post shows (instead of a product). */
+  listingId?: string | null;
   imageFileId: string;
   caption: string;
   /** Null: post now. */
@@ -172,7 +180,15 @@ export class InstagramPublishService {
     @Inject(REEL_RENDERER) private readonly renderer: ReelRenderer,
     @Optional() private readonly mail?: MailService,
     @Optional() @Inject(WHATSAPP_TRANSPORT) private readonly whatsapp?: WhatsAppTransport,
+    /** Real estate's listings; posts from a listing need it. */
+    @Optional() private readonly listings?: ListingRepository,
   ) {}
+
+  private async listing(shopId: string, id: string) {
+    const listing = this.listings ? await this.listings.find(shopId, id) : null;
+    if (!listing) throw new NotFoundException('This listing was not found.');
+    return listing;
+  }
 
   // ── The Posts page ──────────────────────────────────────────────────
 
@@ -288,6 +304,7 @@ export class InstagramPublishService {
    * for a post with no product, from the photo. Saves nothing.
    */
   async draftCaption(shop: Hotel, source: CaptionSource, wanted: Lang | null) {
+    const listing = 'listingId' in source ? await this.listing(shop.id, source.listingId) : null;
     const product = 'productId' in source ? await this.store.find(shop.id, source.productId) : null;
     if ('productId' in source && !product) {
       throw new NotFoundException('This product was not found.');
@@ -302,7 +319,13 @@ export class InstagramPublishService {
       );
     }
     let facts: string | null = null;
-    if (product) {
+    if (listing) {
+      // The same facts customers get in chat, never the owner; no map link.
+      facts = detailText({ ...publicListing(listing), photos: [] }, 'en')
+        .split('\n')
+        .filter((line) => !line.startsWith('Map: '))
+        .join('\n');
+    } else if (product) {
       const [variants, types] = await Promise.all([
         this.store.variants(shop.id, [product.id]),
         this.products.types(shop.id),
@@ -324,15 +347,19 @@ export class InstagramPublishService {
       {
         name: 'caption-draft',
         // The photo itself is never sent to Langfuse.
-        input: { source: product ? 'product' : 'photo', facts, lang },
+        input: { source: listing ? 'listing' : product ? 'product' : 'photo', facts, lang },
         shared: { business: shop.slug },
-        tags: ['retail', 'instagram-post'],
+        tags: [listing ? 'realty' : 'retail', 'instagram-post'],
       },
       async (trace) => {
         try {
           const result = await completeStructured({
             model: this.model,
-            system: facts ? captionPrompt(lang) : photoCaptionPrompt(lang),
+            system: listing
+              ? listingCaptionPrompt(lang)
+              : facts
+                ? captionPrompt(lang)
+                : photoCaptionPrompt(lang),
             messages: [
               facts
                 ? { role: 'user', content: facts }
@@ -359,10 +386,11 @@ export class InstagramPublishService {
     );
     const caption = finishCaption({
       text: answer.caption,
-      code: product?.code ?? null,
+      code: listing?.code ?? product?.code ?? null,
       lang,
       shopHashtags: postSettingsOf(shop).hashtags,
       suggested: answer.hashtags,
+      listing: Boolean(listing),
     });
     return { caption, lang };
   }
@@ -371,6 +399,7 @@ export class InstagramPublishService {
     this.requireInstagram(shop);
     const product = input.productId ? await this.store.find(shop.id, input.productId) : null;
     if (input.productId && !product) throw new NotFoundException('This product was not found.');
+    const listing = input.listingId ? await this.listing(shop.id, input.listingId) : null;
     const problem = captionProblem(input.caption);
     if (problem) throw new BadRequestException(problem);
     if (input.scheduledFor) {
@@ -383,6 +412,7 @@ export class InstagramPublishService {
     const row = await this.posts.create({
       hotelId: shop.id,
       productId: product?.id ?? null,
+      ...(listing ? { listingId: listing.id } : {}),
       imageFileId: input.imageFileId,
       caption: input.caption.trim(),
       scheduledFor: input.scheduledFor ?? this.now(),
@@ -671,8 +701,13 @@ export class InstagramPublishService {
     const product = row.productId
       ? await this.store.find(shop.id, row.productId).catch(() => null)
       : null;
+    const listing =
+      row.listingId && this.listings
+        ? await this.listings.find(shop.id, row.listingId).catch(() => null)
+        : null;
     // A post with no product (or one deleted since) is named as such.
-    const code = product?.code ?? (row.kind === 'reel' ? 'your Reel' : 'your photo post');
+    const code =
+      listing?.code ?? product?.code ?? (row.kind === 'reel' ? 'your Reel' : 'your photo post');
     const when = new Intl.DateTimeFormat('en-IN', {
       timeZone: 'Asia/Kolkata',
       day: 'numeric',
@@ -687,7 +722,10 @@ export class InstagramPublishService {
         key,
         data: {
           code,
-          productName: product?.name ?? (row.kind === 'reel' ? 'Your Reel' : 'Your photo post'),
+          productName:
+            listing?.title ??
+            product?.name ??
+            (row.kind === 'reel' ? 'Your Reel' : 'Your photo post'),
           when,
           reason,
         },
@@ -882,14 +920,28 @@ export class InstagramPublishService {
         .filter((product) => product !== null)
         .map((product) => [product.id, product] as const),
     );
+    const listingIds = [...new Set(rows.flatMap((row) => (row.listingId ? [row.listingId] : [])))];
+    const listings = new Map(
+      (
+        await Promise.all(
+          listingIds.map((id) =>
+            this.listings ? this.listings.find(shopId, id) : Promise.resolve(null),
+          ),
+        )
+      )
+        .filter((listing) => listing !== null)
+        .map((listing) => [listing.id, listing] as const),
+    );
     return rows.map((row) => {
       const product = row.productId ? products.get(row.productId) : undefined;
+      const listing = row.listingId ? listings.get(row.listingId) : undefined;
       const file = files.get(row.imageFileId);
       const video = row.videoFileId ? files.get(row.videoFileId) : undefined;
       return {
         id: row.id,
         status: row.status as PublishStatus,
         product: product ? { id: product.id, code: product.code, name: product.name } : null,
+        listing: listing ? { id: listing.id, code: listing.code, title: listing.title } : null,
         imageUrl: file ? this.config.mediaUrl(file.id, file.originalName) : '',
         caption: row.caption,
         scheduledFor: row.scheduledFor.toISOString(),

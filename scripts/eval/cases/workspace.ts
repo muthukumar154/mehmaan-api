@@ -82,6 +82,7 @@ export const workspaceCase = {
       hotels,
       ingestion,
       audit,
+      members,
     );
     const publicRoutes = new PublicController(hotels, demoRequests, config);
     const admin = new AdminController(
@@ -205,12 +206,12 @@ export const workspaceCase = {
         source: 'whatsapp',
       });
       await leads.create({ hotelId: other.id, name: 'Other guest', source: 'instagram' });
-      let leadPage = await insights.listLeads(hotel, { q: 'kiran' });
+      let leadPage = await insights.listLeads(hotel, owner, { q: 'kiran' });
       assertEqual(leadPage.leads.length, 1, 'lead search by name');
       assertEqual(leadPage.byStatus.new, 1, 'status counts');
       const moved = await insights.updateLead(hotel, owner, lead.id, { status: 'booked' });
       assertEqual(moved.lead.status, 'booked', 'lead status updated');
-      leadPage = await insights.listLeads(hotel, { status: 'booked' });
+      leadPage = await insights.listLeads(hotel, owner, { status: 'booked' });
       assertEqual(leadPage.leads.length, 1, 'status filter');
       const foreign = (await leads.listForHotel(other.id))[0];
       await rejects(

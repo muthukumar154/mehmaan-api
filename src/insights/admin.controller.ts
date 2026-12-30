@@ -20,6 +20,7 @@ import { INDUSTRIES } from '../hotels/industry';
 import { toPublicHotel } from '../hotels/hotels.controller';
 import { ConversationRepository } from '../prisma/mongo/repositories/conversation.repository';
 import { HotelRepository } from '../prisma/mongo/repositories/hotel.repository';
+import { slugSchema } from '../hotels/slug';
 import {
   AuditLogRepository,
   DemoRequestRepository,
@@ -32,11 +33,7 @@ import {
 
 const createHotelSchema = z.object({
   name: z.string().trim().min(2).max(120),
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/, 'Use 3–50 lowercase letters, digits or dashes.'),
+  slug: slugSchema,
   /** Fixed at creation: changing it later would strand bookings or orders. */
   industry: z.enum(INDUSTRIES).default('hotel'),
   timezone: z.string().trim().min(3).max(64).default('Asia/Kolkata'),

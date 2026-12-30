@@ -23,20 +23,42 @@ import {
   InquiryRepository,
 } from '../prisma/mongo/repositories/inquiry.repository';
 import { LeadRepository } from '../prisma/mongo/repositories/lead.repository';
+import { MemberRepository } from '../prisma/mongo/repositories/organization.repository';
+import { industryOf } from '../hotels/industry';
 import {
   AuditLogRepository,
   KnowledgeGapRepository,
 } from '../prisma/mongo/repositories/ops.repository';
 
 export const LEAD_STATUSES = ['new', 'contacted', 'booked', 'lost'] as const;
+/** A real-estate lead ends in a deal or not; a site visit is the step between. */
+export const REALTY_LEAD_STATUSES = ['new', 'contacted', 'site_visit', 'won', 'lost'] as const;
+const ANY_LEAD_STATUS = [...new Set([...LEAD_STATUSES, ...REALTY_LEAD_STATUSES])] as [
+  string,
+  ...string[],
+];
+
+export function leadStatusesFor(hotel: Pick<Hotel, 'industry'>): readonly string[] {
+  return industryOf(hotel) === 'realty' ? REALTY_LEAD_STATUSES : LEAD_STATUSES;
+}
 
 const leadsQuerySchema = z.object({
-  status: z.enum(LEAD_STATUSES).optional(),
+  status: z.enum(ANY_LEAD_STATUS).optional(),
   q: z.string().trim().max(100).optional(),
   take: z.coerce.number().int().min(1).max(200).optional(),
+  /** "me", "none" or a user id. */
+  assigned: z.string().trim().min(1).max(64).optional(),
 });
 
-const leadPatchSchema = z.object({ status: z.enum(LEAD_STATUSES) });
+const leadPatchSchema = z
+  .object({
+    status: z.enum(ANY_LEAD_STATUS).optional(),
+    /** A team member's user id; null takes the lead off them. */
+    assignedTo: z.string().trim().min(1).max(64).nullable().optional(),
+  })
+  .refine((body) => body.status !== undefined || body.assignedTo !== undefined, {
+    message: 'Send a status or who the lead is assigned to.',
+  });
 
 const inquiriesQuerySchema = z.object({
   status: z.enum(INQUIRY_STATUSES).optional(),
@@ -76,6 +98,7 @@ export class InsightsController {
     private readonly hotels: HotelRepository,
     private readonly ingestion: IngestionService,
     private readonly audit: AuditLogRepository,
+    private readonly members: MemberRepository,
   ) {}
 
   @Get('overview')
@@ -168,11 +191,24 @@ export class InsightsController {
   @Get('leads')
   @RequirePermission('lead:read')
   @HotelScoped()
-  async listLeads(@CurrentHotel() hotel: Hotel, @Query() query: Record<string, unknown>) {
+  async listLeads(
+    @CurrentHotel() hotel: Hotel,
+    @CurrentActor() actor: Actor,
+    @Query() query: Record<string, unknown>,
+  ) {
     const parsed = leadsQuerySchema.safeParse(query);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message);
+    const { assigned, ...filters } = parsed.data;
+    const assignedTo =
+      assigned === undefined
+        ? undefined
+        : assigned === 'none'
+          ? null
+          : assigned === 'me'
+            ? actor.userId
+            : assigned;
     const [leads, byStatus] = await Promise.all([
-      this.leads.listForHotel(hotel.id, { ...parsed.data, take: parsed.data.take ?? 100 }),
+      this.leads.listForHotel(hotel.id, { ...filters, assignedTo, take: filters.take ?? 100 }),
       this.leads.countByStatus(hotel.id),
     ]);
     return { leads: leads.map(toLead), byStatus };
@@ -190,18 +226,42 @@ export class InsightsController {
     const parsed = leadPatchSchema.safeParse(body);
     if (!parsed.success) throw new BadRequestException(parsed.error.issues[0]?.message);
 
+    const { status, assignedTo } = parsed.data;
+    if (status !== undefined && !leadStatusesFor(hotel).includes(status)) {
+      throw new BadRequestException(`A lead here cannot be marked ${status}.`);
+    }
+    if (assignedTo) {
+      const member = await this.members.findByUserAndOrg(assignedTo, hotel.organizationId);
+      if (!member) throw new BadRequestException('That person is not on this team.');
+    }
+
     const lead = await this.leads.findById(id);
     if (!lead || lead.hotelId !== hotel.id) throw new NotFoundException('Lead not found.');
 
-    const updated = await this.leads.update(lead.id, { status: parsed.data.status });
-    await this.audit.record({
-      hotelId: hotel.id,
-      actorUserId: actor.userId,
-      action: 'lead.status',
-      targetType: 'lead',
-      targetId: lead.id,
-      metadata: { from: lead.status, to: parsed.data.status },
+    const updated = await this.leads.update(lead.id, {
+      ...(status !== undefined ? { status } : {}),
+      ...(assignedTo !== undefined ? { assignedTo } : {}),
     });
+    if (status !== undefined && status !== lead.status) {
+      await this.audit.record({
+        hotelId: hotel.id,
+        actorUserId: actor.userId,
+        action: 'lead.status',
+        targetType: 'lead',
+        targetId: lead.id,
+        metadata: { from: lead.status, to: status },
+      });
+    }
+    if (assignedTo !== undefined && assignedTo !== (lead.assignedTo ?? null)) {
+      await this.audit.record({
+        hotelId: hotel.id,
+        actorUserId: actor.userId,
+        action: 'lead.assign',
+        targetType: 'lead',
+        targetId: lead.id,
+        metadata: { from: lead.assignedTo ?? null, to: assignedTo },
+      });
+    }
     return { lead: toLead(updated) };
   }
 
@@ -323,6 +383,11 @@ function toLead(lead: Lead) {
     source: lead.source,
     status: lead.status,
     intent: lead.intent,
+    requirement: lead.requirement ?? null,
+    listingCodes: lead.listingCodes ?? [],
+    callback: lead.callback ?? null,
+    assignedTo: lead.assignedTo ?? null,
+    qualifiedAt: lead.qualifiedAt ?? null,
     lastActivityAt: lead.lastActivityAt,
     createdAt: lead.createdAt,
   };
