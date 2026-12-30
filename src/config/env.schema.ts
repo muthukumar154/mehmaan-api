@@ -9,6 +9,10 @@ export const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65_535).default(3000),
 
   APP_BASE_URL: z.string().optional(),
+  // Set by the dev launcher (pnpm start:dev) to the ngrok https URL while the tunnel
+  // runs. Outside production it wins over APP_BASE_URL, so webhook and media links
+  // follow the tunnel without editing .env. Ignored in production.
+  PUBLIC_TUNNEL_URL: z.string().optional(),
   /** Where uploaded content files are kept (local disk storage). */
   UPLOAD_DIR: z.string().optional(),
   // Where uploaded files live: "local" (UPLOAD_DIR, the default) or "supabase"
@@ -26,6 +30,8 @@ export const envSchema = z.object({
   // Public URL of the dashboard. Enquiry emails link here; the API base is a
   // different origin in production, so they cannot share one setting.
   WEB_BASE_URL: z.string().optional(),
+  // The real-estate desk (apps/realty), for links in lead emails. Falls back to WEB_BASE_URL.
+  REALTY_WEB_URL: z.string().optional(),
   CORS_ORIGIN: z.string().optional(),
   // Public origin of the guest booking form (/book/<token>). Defaults to
   // APP_BASE_URL, where WEB_PROXY forwards the page to the web app in dev.

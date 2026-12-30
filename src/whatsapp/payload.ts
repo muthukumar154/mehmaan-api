@@ -28,6 +28,15 @@ export interface InboundMessage {
   choiceId: string | null;
   /** The message the guest replied to (`context.id`), used to resolve a tap. */
   replyToProviderMessageId: string | null;
+  /** A location pin the guest sent; real-estate customers search near it. */
+  location?: InboundLocation | null;
+}
+
+export interface InboundLocation {
+  lat: number;
+  lng: number;
+  /** The place's name or address, when WhatsApp sent one. */
+  label: string | null;
 }
 
 export interface InboundStatus {
@@ -232,6 +241,24 @@ function parseMessage(
   // Reactions, system events and delivery errors never need a guest-facing
   // answer: drop them so nobody gets spammed for tapping an emoji.
   if (type === 'reaction' || type === 'system' || type === 'errors') return null;
+
+  if (type === 'location') {
+    const pin = asRecord(message.location);
+    const lat = Number(pin?.latitude);
+    const lng = Number(pin?.longitude);
+    const valid =
+      Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    const label = asString(pin?.name) ?? asString(pin?.address);
+    return {
+      ...base,
+      kind: 'unsupported',
+      // Shown in the inbox; only real estate answers a pin.
+      text: label ? `Location: ${label}` : 'Location pin',
+      mediaType: null,
+      mediaId: null,
+      location: valid ? { lat, lng, label: label ?? null } : null,
+    };
+  }
 
   // Location, contacts and anything Meta adds later: recorded as unsupported so
   // the caller can send one polite line instead of guessing.

@@ -65,6 +65,7 @@ function clipTitle(name: string): string {
 const OPENER: Record<Industry, string> = {
   hotel: 'How can I help with your stay?',
   retail: 'What are you looking for today?',
+  realty: 'Looking to buy or rent? Tell me the area and budget.',
 };
 
 export type MediaUrl = (fileId: string, name: string) => string;

@@ -39,6 +39,8 @@ import { AuditLogRepository } from '../prisma/mongo/repositories/ops.repository'
 import { UserRepository } from '../prisma/mongo/repositories/organization.repository';
 import { HotelSecretService, isSecretKey, type SecretKey } from './hotel-secret.service';
 import { toPublicHotel } from './hotels.controller';
+import { webhookUrl } from './meta-connect.service';
+import { slugSchema } from './slug';
 
 /**
  * Per-hotel configuration for platform administrators: agent, booking
@@ -125,6 +127,7 @@ export const channelsSchema = z
 const secretValueSchema = z.object({ value: z.string().trim().min(1).max(4_000) }).strict();
 const revealSchema = z.object({ password: z.string().min(1).max(256) }).strict();
 const statusSchema = z.object({ status: z.enum(['active', 'paused']) }).strict();
+const changeSlugSchema = z.object({ slug: slugSchema }).strict();
 
 const REVEAL_LIMIT = 5;
 const REVEAL_WINDOW_MS = 10 * 60_000;
@@ -333,6 +336,33 @@ export class PlatformHotelsController {
     return this.view(updated);
   }
 
+  /**
+   * Changes the business's address. Renaming never does this. The old address keeps
+   * resolving, so widget links already on websites still work.
+   */
+  @Patch('slug')
+  async changeSlug(
+    @CurrentHotel() hotel: Hotel,
+    @CurrentActor() actor: Actor,
+    @Body() body: unknown,
+  ) {
+    const { slug } = parse(changeSlugSchema, body);
+    if (slug === hotel.slug) return this.view(hotel);
+    const holder = await this.hotels.findBySlug(slug);
+    if (holder && holder.id !== hotel.id) {
+      throw new ConflictException({ code: 'slug_taken', message: 'That address is taken.' });
+    }
+    const updated = await this.hotels.changeSlug(hotel, slug).catch((error: unknown) => {
+      // Another business (or auth organization) took it in the meantime.
+      if ((error as { code?: string }).code === 'P2002') {
+        throw new ConflictException({ code: 'slug_taken', message: 'That address is taken.' });
+      }
+      throw error;
+    });
+    await this.record(hotel, actor, 'hotel.slug', { from: hotel.slug, to: slug });
+    return this.view(updated);
+  }
+
   @Get('activity')
   @Header('Cache-Control', 'no-store')
   async activity(@CurrentHotel() hotel: Hotel) {
@@ -372,8 +402,8 @@ export class PlatformHotelsController {
         instagramAccountId: hotel.channel.instagramAccountId ?? null,
         instagramUsername: hotel.channel.instagramUsername ?? null,
         webhooks: {
-          whatsapp: `${base}/api/webhooks/whatsapp`,
-          instagram: `${base}/api/webhooks/instagram`,
+          whatsapp: webhookUrl(base, 'whatsapp', hotel.slug),
+          instagram: webhookUrl(base, 'instagram', hotel.slug),
         },
       },
       secrets: await this.secrets.status(hotel.id),

@@ -1,6 +1,7 @@
 import { Inject, Injectable, Logger, Optional, type OnModuleInit } from '@nestjs/common';
 import { z } from 'zod';
-import type { StoredFile } from '../generated/prisma-mongo';
+import type { Listing, StoredFile } from '../generated/prisma-mongo';
+import { ListingRepository } from '../prisma/mongo/repositories/listing.repository';
 import { FILE_STORAGE, type FileStorage } from '../content/storage/file-storage';
 import { JobDispatcherRegistry } from '../jobs/dispatcher.registry';
 import { PermanentJobError } from '../jobs/errors';
@@ -53,36 +54,91 @@ export type PhotoMatch =
   | { kind: 'similar'; items: PhotoScore[] }
   | { kind: 'none'; best: number | null };
 
+/** Anything with photos that can be found by one: a product, a listing. */
+export interface WithPhotos {
+  photoFileIds: string[];
+}
+
+export interface ItemScore<T> {
+  item: T;
+  score: number;
+}
+
+export type ItemMatch<T> =
+  | { kind: 'sure'; item: T; score: number; others: Array<ItemScore<T>> }
+  | { kind: 'similar'; items: Array<ItemScore<T>> }
+  | { kind: 'none'; best: number | null };
+
+/** Each item's score: its closest photo of the same model. Best first. Pure. */
+export function scoreItems<T extends WithPhotos>(
+  query: { model: string; vector: number[] },
+  items: T[],
+  vectors: Map<string, StoredImageVector>,
+): Array<ItemScore<T>> {
+  return items
+    .flatMap((item) => {
+      const scores = item.photoFileIds
+        .map((id) => vectors.get(id))
+        .filter((row): row is StoredImageVector => row?.model === query.model)
+        .map((row) => similarity(query.vector, row.vector));
+      return scores.length ? [{ item, score: Math.max(...scores) }] : [];
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+/** Sure, similar or none, from the ranked scores. Pure. */
+export function decideItem<T>(
+  ranked: Array<ItemScore<T>>,
+  limits = PHOTO_THRESHOLDS,
+): ItemMatch<T> {
+  const [first, second] = ranked;
+  if (!first || first.score < limits.similar) return { kind: 'none', best: first?.score ?? null };
+  if (first.score >= limits.sure && (!second || first.score - second.score >= limits.gap)) {
+    const others = ranked.slice(1, SHOWN).filter((entry) => entry.score >= limits.similar);
+    return { kind: 'sure', item: first.item, score: first.score, others };
+  }
+  return {
+    kind: 'similar',
+    items: ranked.filter((entry) => entry.score >= limits.similar).slice(0, SHOWN),
+  };
+}
+
+const asProduct = ({ item, score }: ItemScore<CatalogueProduct>): PhotoScore => ({
+  product: item,
+  score,
+});
+
 /** Each product's score: its closest photo of the same model. Best first. Pure. */
 export function scoreProducts(
   query: { model: string; vector: number[] },
   products: CatalogueProduct[],
   vectors: Map<string, StoredImageVector>,
 ): PhotoScore[] {
-  return products
-    .flatMap((product) => {
-      const scores = product.photoFileIds
-        .map((id) => vectors.get(id))
-        .filter((row): row is StoredImageVector => row?.model === query.model)
-        .map((row) => similarity(query.vector, row.vector));
-      return scores.length ? [{ product, score: Math.max(...scores) }] : [];
-    })
-    .sort((a, b) => b.score - a.score);
+  return scoreItems(query, products, vectors).map(asProduct);
 }
 
 /** Sure, similar or none, from the ranked scores. Pure. */
 export function decidePhoto(ranked: PhotoScore[], limits = PHOTO_THRESHOLDS): PhotoMatch {
-  const [first, second] = ranked;
-  if (!first || first.score < limits.similar) return { kind: 'none', best: first?.score ?? null };
-  if (first.score >= limits.sure && (!second || first.score - second.score >= limits.gap)) {
-    const others = ranked.slice(1, SHOWN).filter((item) => item.score >= limits.similar);
-    return { kind: 'sure', product: first.product, score: first.score, others };
-  }
+  const match = decideItem(
+    ranked.map(({ product, score }) => ({ item: product, score })),
+    limits,
+  );
+  if (match.kind === 'none') return match;
+  if (match.kind === 'similar') return { kind: 'similar', items: match.items.map(asProduct) };
   return {
-    kind: 'similar',
-    items: ranked.filter((item) => item.score >= limits.similar).slice(0, SHOWN),
+    kind: 'sure',
+    product: match.item,
+    score: match.score,
+    others: match.others.map(asProduct),
   };
 }
+
+/** Listings a customer may be shown, so their photos are worth finding. */
+const findable = (listing: Pick<Listing, 'status'>) =>
+  listing.status === 'available' || listing.status === 'on_hold';
+
+export type ListingPhotoSearch =
+  { ok: true; match: ItemMatch<Listing> } | { ok: false; reason: 'off' | 'failed' | 'limit' };
 
 /** Where a search spent its time, for its trace. */
 export interface PhotoSearchTimings {
@@ -120,6 +176,8 @@ export class ImageSearchService implements OnModuleInit {
     private readonly queue: ProductSearchQueue,
     @Inject(FILE_STORAGE) private readonly storage: FileStorage,
     @Optional() private readonly registry?: JobDispatcherRegistry,
+    /** Real estate: listing photos share the index. Without it, products only. */
+    @Optional() private readonly listings?: ListingRepository,
   ) {}
 
   get enabled(): boolean {
@@ -171,11 +229,44 @@ export class ImageSearchService implements OnModuleInit {
     }
   }
 
+  /** The business's listings like this photo (real estate). Never throws. */
+  async findListing(shopId: string, photo: ImagePhoto): Promise<ListingPhotoSearch> {
+    if (!this.enabled || !this.listings) return { ok: false, reason: 'off' };
+    try {
+      const [used, query, all, vectors] = await Promise.all([
+        this.usage.add(`${shopId}:photo`, indianDay(new Date())),
+        this.embeddings.embed(photo, QUERY_TIMEOUT_MS),
+        this.listings.list(shopId),
+        this.stored(shopId),
+      ]);
+      if (used > PHOTO_SEARCHES_PER_DAY) return { ok: false, reason: 'limit' };
+      const shown = all.filter(findable);
+      this.refreshIfIncomplete(shopId, shown, query.model);
+      return { ok: true, match: decideItem(scoreItems(query, shown, vectors)) };
+    } catch (error) {
+      this.logger.warn(`Listing photo search failed for ${shopId}: ${(error as Error).message}`);
+      return { ok: false, reason: 'failed' };
+    }
+  }
+
+  /** Every photo worth a vector: visible products' and shown listings'. */
+  private async photoIds(shopId: string): Promise<string[]> {
+    const [products, listings] = await Promise.all([
+      this.products.visible(shopId),
+      this.listings ? this.listings.list(shopId) : Promise.resolve([]),
+    ]);
+    return [
+      ...new Set([
+        ...products.flatMap((product) => product.photoFileIds),
+        ...listings.filter(findable).flatMap((listing) => listing.photoFileIds),
+      ]),
+    ];
+  }
+
   /** Makes vectors for photos without one, and forgets removed photos. Returns how many were made. */
   async sync(shopId: string): Promise<number> {
     const model = await this.embeddings.model();
-    const products = await this.products.visible(shopId);
-    const wanted = [...new Set(products.flatMap((product) => product.photoFileIds))];
+    const wanted = await this.photoIds(shopId);
     const saved = new Map((await this.vectors.models(shopId)).map((row) => [row.id, row.model]));
     const stale = wanted.filter((id) => saved.get(id) !== model);
     const files = new Map(
@@ -224,6 +315,21 @@ export class ImageSearchService implements OnModuleInit {
     return { enabled: true, products: products.length, ready };
   }
 
+  /** Shown listings with photos, and how many can be found by photo now. */
+  async listingStatus(
+    shopId: string,
+  ): Promise<{ enabled: boolean; listings: number; ready: number }> {
+    const all = this.listings ? await this.listings.list(shopId) : [];
+    const listings = all.filter((listing) => findable(listing) && listing.photoFileIds.length);
+    if (!this.enabled) return { enabled: false, listings: listings.length, ready: 0 };
+    const model = await this.embeddings.model().catch(() => null);
+    const saved = new Map((await this.vectors.models(shopId)).map((row) => [row.id, row.model]));
+    const ready = listings.filter((listing) =>
+      listing.photoFileIds.some((id) => saved.has(id) && (!model || saved.get(id) === model)),
+    ).length;
+    return { enabled: true, listings: listings.length, ready };
+  }
+
   /**
    * The shop's photo vectors, kept in memory. `sync` keeps the copy current,
    * so it is read from the database only once per process.
@@ -253,11 +359,11 @@ export class ImageSearchService implements OnModuleInit {
    * A photo without a vector: ask for a sync, and if the copy is old (another
    * process may have made it), read it again in the background for next time.
    */
-  private refreshIfIncomplete(shopId: string, products: CatalogueProduct[], model: string): void {
+  private refreshIfIncomplete(shopId: string, items: WithPhotos[], model: string): void {
     const cached = this.cache.get(shopId);
     if (!cached) return;
-    const complete = products.every((product) =>
-      product.photoFileIds.every((id) => cached.byId.get(id)?.model === model),
+    const complete = items.every((item) =>
+      item.photoFileIds.every((id) => cached.byId.get(id)?.model === model),
     );
     if (complete) return;
     void this.queue.changed(shopId);

@@ -62,6 +62,12 @@ interface ExistingIndex {
  */
 const RAW_INDEXES: RawIndex[] = [
   {
+    // Old business addresses still resolve (HotelRepository.findBySlug).
+    collection: 'hotels',
+    name: 'hotels_previousSlugs_idx',
+    key: { previousSlugs: 1 },
+  },
+  {
     collection: 'hotels',
     name: 'hotels_channel_whatsappPhoneNumberId_idx',
     key: { 'channel.whatsappPhoneNumberId': 1 },
@@ -187,6 +193,44 @@ const RAW_INDEXES: RawIndex[] = [
     collection: 'call_logs',
     name: 'call_logs_startedAt_idx',
     key: { startedAt: 1 },
+  },
+  {
+    // The realty Leads page filters by who a lead is assigned to.
+    collection: 'leads',
+    name: 'leads_hotelId_assignedTo_idx',
+    key: { hotelId: 1, assignedTo: 1 },
+  },
+  {
+    collection: 'listings',
+    name: 'listings_hotelId_codeKey_key',
+    key: { hotelId: 1, codeKey: 1 },
+    unique: true,
+  },
+  {
+    collection: 'listings',
+    name: 'listings_hotelId_status_deal_idx',
+    key: { hotelId: 1, status: 1, deal: 1 },
+  },
+  {
+    collection: 'listings',
+    name: 'listings_hotelId_createdAt_idx',
+    key: { hotelId: 1, createdAt: 1 },
+  },
+  {
+    // One draft listing per Instagram post, even when two checks run at once.
+    collection: 'listings',
+    name: 'listings_hotelId_instagramMediaId_key',
+    key: { hotelId: 1, instagramMediaId: 1 },
+    unique: true,
+    partialFilterExpression: { instagramMediaId: { $type: 'string' } },
+  },
+  {
+    // One listing per row of the client's Supabase table.
+    collection: 'listings',
+    name: 'listings_hotelId_externalId_key',
+    key: { hotelId: 1, externalId: 1 },
+    unique: true,
+    partialFilterExpression: { externalId: { $type: 'string' } },
   },
 ];
 

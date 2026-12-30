@@ -5,9 +5,10 @@
  * A record without the field is a hotel: every business created before other
  * industries existed is one.
  */
-export const INDUSTRIES = ['hotel', 'retail'] as const;
+export const INDUSTRIES = ['hotel', 'retail', 'realty'] as const;
 export type Industry = (typeof INDUSTRIES)[number];
 
 export function industryOf(business: { industry?: string | null }): Industry {
-  return business.industry === 'retail' ? 'retail' : 'hotel';
+  if (business.industry === 'retail' || business.industry === 'realty') return business.industry;
+  return 'hotel';
 }

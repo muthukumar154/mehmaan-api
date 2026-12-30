@@ -9,7 +9,7 @@ export type NewPublish = Pick<
   InstagramPublish,
   'hotelId' | 'productId' | 'imageFileId' | 'caption' | 'scheduledFor' | 'createdBy'
 > &
-  Partial<Pick<InstagramPublish, 'kind' | 'music' | 'reelSeconds'>>;
+  Partial<Pick<InstagramPublish, 'kind' | 'music' | 'reelSeconds' | 'listingId'>>;
 
 /** Photo posts and photo-with-music Reels a shop makes on Instagram from the dashboard. */
 @Injectable()
@@ -79,6 +79,30 @@ export class InstagramPublishRepository {
 
   async update(id: string, data: Prisma.InstagramPublishUpdateInput): Promise<InstagramPublish> {
     return this.client.instagramPublish.update({ where: { id }, data });
+  }
+
+  /** Which of these Instagram posts were made from the dashboard. */
+  async madeHere(hotelId: string, mediaIds: string[]): Promise<Set<string>> {
+    if (!mediaIds.length) return new Set();
+    const rows = await this.client.instagramPublish.findMany({
+      where: { hotelId, mediaId: { in: mediaIds } },
+      select: { mediaId: true },
+    });
+    return new Set(rows.flatMap((row) => (row.mediaId ? [row.mediaId] : [])));
+  }
+
+  /** Media id → listing id, for posts made from a listing. */
+  async listingsOf(hotelId: string, mediaIds: string[]): Promise<Map<string, string>> {
+    if (!mediaIds.length) return new Map();
+    const rows = await this.client.instagramPublish.findMany({
+      where: { hotelId, mediaId: { in: mediaIds }, listingId: { not: null } },
+      select: { mediaId: true, listingId: true },
+    });
+    return new Map(
+      rows.flatMap((row) =>
+        row.mediaId && row.listingId ? [[row.mediaId, row.listingId] as const] : [],
+      ),
+    );
   }
 
   async markFailuresSeen(hotelId: string, at = new Date()): Promise<void> {

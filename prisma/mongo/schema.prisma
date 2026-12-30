@@ -235,8 +235,11 @@ model Hotel {
   id             String  @id @map("_id")
   organizationId String  @unique
   slug           String  @unique
+  /// Addresses this business had before, newest last. Lookups by slug fall back to
+  /// these so widget links and bookmarks already shared keep working.
+  previousSlugs  String[] @default([])
   name           String
-  /// hotel | retail. Missing means hotel, so existing documents need no
+  /// hotel | retail | realty. Missing means hotel, so existing documents need no
   /// backfill. Read it through industryOf(), never directly.
   industry       String?
   timezone       String  @default("Asia/Kolkata")
@@ -255,6 +258,8 @@ model Hotel {
   postSettings  ShopPostSettings?
   /// WhatsApp calls answered by the voice agent. Null: off.
   voiceSettings ShopVoiceSettings?
+  /// Real estate only: landmarks customers measure distance from.
+  realtySettings RealtySettings?
 
   kbVersion      Int       @default(0)
   lastIngestedAt DateTime?
@@ -281,6 +286,9 @@ model HotelSecret {
   /// The business's own Meta app; without one it uses the app in the server env.
   metaAppId                  String?
   metaAppSecret              String?
+  /// Real estate: the service-role key of the client's own Supabase, where
+  /// its listings are kept (read only, encrypted).
+  supabaseListingsKey        String?
   updatedAt                  DateTime  @updatedAt
 
   @@map("hotel_secrets")
@@ -380,6 +388,8 @@ model Conversation {
   context        ConversationContext?
   /// Shops only: what the assistant remembers between messages.
   retail         RetailState?
+  /// Real estate only: what the customer is looking for, between messages.
+  realty         RealtyChatState?
   /// Shops only: a question the assistant could not answer. Unlike `handoff`
   /// it does not stop the assistant.
   ownerAttention OwnerAttention?
@@ -459,6 +469,16 @@ model Lead {
   source         String   @default("whatsapp")
   status         String   @default("new")
   intent         String?
+  /// Real estate: what the customer is looking for.
+  requirement    LeadRequirement?
+  /// Real estate: the listing codes the customer was shown or asked about.
+  listingCodes   String[]
+  /// Real estate: the customer asked to be called.
+  callback       LeadCallback?
+  /// The team member handling the lead (a user id); null when unassigned.
+  assignedTo     String?
+  /// Real estate: when the lead first had a phone and a requirement or listing.
+  qualifiedAt    DateTime?
   lastActivityAt DateTime @default(now())
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
@@ -466,6 +486,35 @@ model Lead {
   @@index([hotelId, status])
   @@index([hotelId, phone])
   @@map("leads")
+}
+
+/// Real estate: a customer's requirement, as far as the chat has learnt it.
+type LeadRequirement {
+  /// sale | rent
+  deal       String?
+  kinds      String[]
+  bhk        Int[]
+  /// Paise.
+  budgetMin  Int?
+  budgetMax  Int?
+  areaSqft   Float?
+  localities String[]
+  /// A landmark or pin the customer measured from, e.g. "Tidel Park".
+  near       String?
+  /// now | 3_months | 6_months | later
+  timeline   String?
+  /// yes | no
+  loan       String?
+  /// self | investment
+  purpose    String?
+}
+
+type LeadCallback {
+  requested Boolean  @default(true)
+  at        DateTime
+  /// How many times the customer asked; each one emails the team once.
+  count     Int      @default(1)
+  note      String?
 }
 
 type InquiryRoom {
@@ -1077,6 +1126,8 @@ model InstagramPublish {
   id            String    @id @map("_id")
   hotelId       String
   productId     String?
+  /// Real estate: the listing this post shows.
+  listingId     String?
   /// The cropped JPEG Instagram fetches (a StoredFile, served from /media).
   imageFileId   String
   /// photo | reel. A reel is the photo as a silent video with a song from Instagram's music.
@@ -1278,4 +1329,147 @@ model CallLog {
   @@index([hotelId, startedAt])
   @@index([startedAt])
   @@map("call_logs")
+}
+
+// ── Real estate ─────────────────────────────────────────────────────────
+
+/// A point on the map, read from a Google Maps link the business pasted.
+type MapPin {
+  url String
+  lat Float
+  lng Float
+}
+
+/// A place customers measure distance from ("near Tech Park").
+type RealtyLandmark {
+  name    String
+  aliases String[]
+  pin     MapPin
+}
+
+/// What the assistant remembers in a real-estate chat.
+type RealtyChatState {
+  requirement  LeadRequirement?
+  /// Codes of the listings shown last, for "the second one".
+  lastCodes    String[]
+  /// The qualifying question asked last (deal, area, budget, kind, timeline, loan, purpose, phone).
+  asked        String?
+  askedAt      DateTime?
+  /// A WhatsApp pin the customer sent.
+  origin       RealtyOrigin?
+  updatedAt    DateTime?
+}
+
+type RealtyOrigin {
+  lat   Float
+  lng   Float
+  label String
+}
+
+type RealtySettings {
+  landmarks RealtyLandmark[]
+  /// New Instagram posts after this time become draft listings. Null: not
+  /// checked yet (the first check only sets it, so old posts are not imported).
+  instagramCheckedUntil DateTime?
+  /// Listings synced from the client's own Supabase table.
+  supabase              RealtySupabase?
+}
+
+type RealtySupabase {
+  /// https://<ref>.supabase.co
+  url        String
+  table      String
+  /// The column that names a row; null until the columns are matched.
+  idColumn   String?
+  /// Our field → their column and a value rule (src/realty/supabase/mapping.ts).
+  mapping    Json?
+  /// The sync runs only once the columns are matched and saved.
+  enabled    Boolean   @default(false)
+  lastSyncAt DateTime?
+  /// {created, updated, hidden, restored, unchanged, failed, problems[]}
+  lastResult Json?
+}
+
+type ListingAddress {
+  line1    String?
+  locality String
+  city     String
+  pincode  String?
+}
+
+/// Areas in square feet, whatever unit the business typed.
+type ListingAreas {
+  builtUp Float?
+  carpet  Float?
+  plot    Float?
+}
+
+/// The property owner. Private: never sent to the AI or to customers.
+type ListingOwner {
+  name  String?
+  phone String?
+  notes String?
+}
+
+/// A property for sale or rent.
+model Listing {
+  id               String          @id @map("_id")
+  hotelId          String
+  code             String
+  codeKey          String
+  /// draft | available | on_hold | sold | rented
+  status           String          @default("available")
+  /// sale | rent
+  deal             String
+  /// flat | house | villa | plot | commercial
+  kind             String
+  /// office | shop | warehouse | pg … (free text)
+  subtype          String?
+  title            String
+  description      String?
+  /// Paise. Sale price.
+  price            Int?
+  /// Paise per month.
+  rent             Int?
+  deposit          Int?
+  maintenance      Int?
+  areas            ListingAreas?
+  bhk              Int?
+  bathrooms        Int?
+  floor            Int?
+  totalFloors      Int?
+  facing           String?
+  /// unfurnished | semi | full
+  furnishing       String?
+  parking          String?
+  amenities        String[]
+  /// RERA / DTCP numbers and the like.
+  approvals        String[]
+  /// "ready", or a month like "2027-06"
+  possession       String?
+  availableFrom    DateTime?
+  project          String?
+  builder          String?
+  address          ListingAddress
+  /// Other localities customers may use for it.
+  nearby           String[]
+  pin              MapPin?
+  photoFileIds     String[]
+  owner            ListingOwner?
+  /// manual | instagram | supabase
+  source           String          @default("manual")
+  instagramMediaId String?
+  /// Synced from the client's Supabase: the row's id there.
+  externalId       String?
+  /// A hash of the mapped values last written, so an unchanged row is skipped.
+  externalHash     String?
+  /// The photo URLs last copied, so photos are fetched again only when they change.
+  photoSources     String[]
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  @@unique([hotelId, codeKey])
+  @@index([hotelId, status, deal])
+  @@index([hotelId, createdAt])
+  @@map("listings")
 }

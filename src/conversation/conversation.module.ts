@@ -8,6 +8,9 @@ import { LlmModule } from '../llm/llm.module';
 import { ReplyJudgeService } from '../agent/reply-judge.service';
 import { ProductsModule } from '../retail/products/products.module';
 import { RetailTurnService } from '../retail/retail-turn.service';
+import { MailModule } from '../mail/mail.module';
+import { RealtyModule } from '../realty/realty.module';
+import { RealtyTurnService } from '../realty/chat/realty-turn.service';
 import { StaffCorrectionService } from './staff-correction.service';
 import { ConversationTurnService } from './turn.service';
 
@@ -24,10 +27,13 @@ import { ConversationTurnService } from './turn.service';
     ContentModule,
     ProductsModule,
     OrderRequestsModule,
+    RealtyModule,
+    MailModule,
   ],
   providers: [
     ConversationTurnService,
     RetailTurnService,
+    RealtyTurnService,
     OrchestratorService,
     ReplyJudgeService,
     StaffCorrectionService,

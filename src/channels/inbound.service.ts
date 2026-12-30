@@ -35,6 +35,7 @@ import { BOOK_A_ROOM, welcomeMessage } from './welcome';
 import { LOOK_BACK_ROWS, looksAutomated } from './automated-sender';
 import { ContentService } from '../content/content.service';
 import { productChoiceText } from '../retail/product-choice';
+import { realtyChoiceText } from '../realty/chat/replies';
 
 /** One polite line for anything the bot cannot read. No retry, no guessing. */
 const NON_TEXT_REPLY =
@@ -186,7 +187,10 @@ export class ChannelInboundService {
     if (turn.kind === 'story' && !storyQuestion) return;
     const isText = turn.kind === 'text' || storyQuestion;
     // A shop can ask for the product's code when it gets a photo or a post.
-    const attachment = shop && turn.kind === 'media' && turn.mediaType !== 'sticker';
+    // Real estate reads photos too (a flat in an ad), and searches near a pin.
+    const realty = industryOf(hotel) === 'realty';
+    const attachment = (shop || realty) && turn.kind === 'media' && turn.mediaType !== 'sticker';
+    const pinned = realty && Boolean(turn.location);
 
     const reply = { hotelId: hotel.id, conversationId: conversation.id, channel: turn.channel };
 
@@ -226,7 +230,7 @@ export class ChannelInboundService {
       return;
     }
 
-    if (!attachment && (!isText || !turn.text)) {
+    if (!attachment && !pinned && (!isText || !turn.text)) {
       await this.outbound.queue({ ...reply, text: NON_TEXT_REPLY });
       return;
     }
@@ -462,6 +466,7 @@ export class ChannelInboundService {
       attachment,
       photo: attachment ? this.photoReader(adapter, hotel, turn) : null,
       sharedPostId: turn.sharedPostId ?? null,
+      location: turn.location ?? null,
     });
 
     if (result.outboundMessageId) {
@@ -568,7 +573,7 @@ export class ChannelInboundService {
     if (!turn.choiceId) return { choice: null };
 
     // A product card's button says which product it belongs to.
-    const product = productChoiceText(turn.choiceId);
+    const product = productChoiceText(turn.choiceId) ?? realtyChoiceText(turn.choiceId);
     if (product) {
       const title = turn.text ?? product;
       turn.text = product;
@@ -709,7 +714,7 @@ export class ChannelInboundService {
 const TYPING_LOOKBACK_MS = 24 * 60 * 60 * 1000;
 
 type AnswerTurn = Pick<InboundTurn, 'text' | 'channel' | 'userId' | 'sharedPostId'> &
-  Partial<Pick<InboundTurn, 'mediaType' | 'mediaId' | 'mediaUrl'>> & {
+  Partial<Pick<InboundTurn, 'mediaType' | 'mediaId' | 'mediaUrl' | 'location'>> & {
     providerMessageId: string | null;
   };
 

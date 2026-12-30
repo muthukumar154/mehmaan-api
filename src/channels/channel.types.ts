@@ -59,6 +59,8 @@ export interface InboundTurn {
   replyToProviderMessageId: string | null;
   /** Instagram: the shop's post or reel the customer shared into the chat. */
   sharedPostId?: string | null;
+  /** WhatsApp: a location pin the guest sent. */
+  location?: { lat: number; lng: number; label: string | null } | null;
 }
 
 export interface ChannelTarget {

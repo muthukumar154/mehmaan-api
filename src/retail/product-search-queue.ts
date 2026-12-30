@@ -23,6 +23,22 @@ export class ProductSearchQueue {
 
   constructor(private readonly jobs: OutboxJobRepository) {}
 
+  /** Photos only: a real-estate listing's photos changed. Never throws. */
+  async photosChanged(hotelId: string): Promise<void> {
+    const window = Math.floor(Date.now() / WINDOW_MS);
+    try {
+      await this.jobs.enqueue({
+        type: PRODUCT_IMAGE_JOB,
+        payload: { hotelId },
+        idempotencyKey: `${PRODUCT_IMAGE_JOB}:${hotelId}:${window}`,
+        orderingKey: `${PRODUCT_IMAGE_JOB}:${hotelId}`,
+        runAt: new Date((window + 1) * WINDOW_MS + DELAY_MS),
+      });
+    } catch (error) {
+      this.logger.warn(`Photo sync not queued for ${hotelId}: ${(error as Error).message}`);
+    }
+  }
+
   /** Both searches: by words and meaning, and by photo. */
   async changed(hotelId: string): Promise<void> {
     const window = Math.floor(Date.now() / WINDOW_MS);

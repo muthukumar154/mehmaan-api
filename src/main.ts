@@ -87,6 +87,12 @@ async function bootstrap(): Promise<void> {
     raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }),
   );
 
+  // Listing photos for real estate (the form shrinks them to JPEG first).
+  app.use(
+    /^\/api\/hotels\/[^/]+\/realty\/photos$/,
+    raw({ type: ['image/jpeg', 'image/png'], limit: '6mb' }),
+  );
+
   // A cropped photo for an Instagram post (JPEG, 8 MB at most).
   app.use(/^\/api\/hotels\/[^/]+\/posts\/photo$/, raw({ type: ['image/jpeg'], limit: '9mb' }));
 

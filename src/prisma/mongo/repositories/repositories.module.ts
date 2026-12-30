@@ -19,6 +19,7 @@ import {
 } from './ops.repository';
 import { EmailOutboxRepository, OutboxJobRepository } from './outbox.repository';
 import { CallLogRepository } from './call-log.repository';
+import { ListingRepository } from './listing.repository';
 import { InstagramPublishRepository } from './instagram-publish.repository';
 import { BookingLinkRepository } from './booking-link.repository';
 import { CalendarRepository, RoomSetupRepository } from './direct-booking.repository';
@@ -44,6 +45,7 @@ const REPOSITORIES = [
   OutboxJobRepository,
   InstagramPublishRepository,
   CallLogRepository,
+  ListingRepository,
   WebhookEventRepository,
   KnowledgeGapRepository,
   AuditLogRepository,

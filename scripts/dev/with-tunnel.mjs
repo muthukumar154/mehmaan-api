@@ -86,7 +86,12 @@ const api = spawn(
   {
     stdio: 'inherit',
     // The guest booking page (/book) is served through the API's public domain.
-    env: { ...process.env, WEB_PROXY: process.env.WEB_PROXY ?? 'true' },
+    // Webhook and media links use the tunnel's address while it runs (see appBaseUrl).
+    env: {
+      ...process.env,
+      WEB_PROXY: process.env.WEB_PROXY ?? 'true',
+      PUBLIC_TUNNEL_URL: domain ? `https://${domain}` : '',
+    },
   },
 );
 children.push(api);

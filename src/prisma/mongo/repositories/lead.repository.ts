@@ -45,7 +45,13 @@ export class LeadRepository {
 
   listForHotel(
     hotelId: string,
-    params: { status?: string; take?: number; q?: string } = {},
+    params: {
+      status?: string;
+      take?: number;
+      q?: string;
+      /** A user id, or null for leads nobody has yet. */
+      assignedTo?: string | null;
+    } = {},
   ): Promise<Lead[]> {
     // Prisma's `contains` is a plain substring match, so no escaping is needed.
     const term = params.q?.trim();
@@ -53,6 +59,11 @@ export class LeadRepository {
       where: {
         hotelId,
         ...(params.status ? { status: params.status } : {}),
+        ...(params.assignedTo === undefined
+          ? {}
+          : params.assignedTo === null
+            ? { AND: [{ OR: [{ assignedTo: null }, { assignedTo: { isSet: false } }] }] }
+            : { assignedTo: params.assignedTo }),
         ...(term
           ? {
               OR: [

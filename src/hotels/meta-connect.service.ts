@@ -44,6 +44,15 @@ export const WEBHOOK_PATHS = {
   instagram: '/api/webhooks/instagram',
 } as const;
 
+/**
+ * A business's webhook address: the channel path plus its slug, so Meta's dashboard
+ * shows whose it is. Meta keeps one webhook per app, and events are still routed by
+ * the number or account they are for, so any business's address on the app works.
+ */
+export function webhookUrl(base: string, channel: 'whatsapp' | 'instagram', slug: string): string {
+  return `${base.replace(/\/+$/, '')}${WEBHOOK_PATHS[channel]}/${encodeURIComponent(slug)}`;
+}
+
 const APP_OBJECT = { whatsapp: 'whatsapp_business_account', instagram: 'instagram' } as const;
 const IG_SCOPES = ['instagram_basic', 'instagram_manage_messages'];
 /** Shops answer questions under their posts; hotels do not need it. */
@@ -585,8 +594,8 @@ export class MetaConnectService {
       );
     }
     const callbackUrl = rawUrl?.trim()
-      ? resolveCallbackUrl(rawUrl, WEBHOOK_PATHS[channel])
-      : this.callbackUrl(channel);
+      ? resolveCallbackUrl(rawUrl, WEBHOOK_PATHS[channel], hotel.slug)
+      : this.callbackUrl(channel, hotel);
     if (!callbackUrl.startsWith('https://')) {
       throw new BadRequestException(
         `Meta needs an https URL, got ${callbackUrl}. Use the tunnel's https URL.`,
@@ -721,7 +730,7 @@ export class MetaConnectService {
         return { ...warn('webhook', 'App webhook', 'Registered but inactive.'), value, fields };
       }
       // Media links (photos, PDFs) use APP_BASE_URL, so Meta must reach that host too.
-      const expected = this.callbackUrl(channel);
+      const expected = this.callbackUrl(channel, hotel);
       if (value && new URL(value).origin !== new URL(expected).origin) {
         return {
           ...warn(
@@ -785,8 +794,8 @@ export class MetaConnectService {
     return app ? { id: app.id, token: `${app.id}|${app.secret}` } : null;
   }
 
-  callbackUrl(channel: 'whatsapp' | 'instagram'): string {
-    return `${this.config.appBaseUrl.replace(/\/+$/, '')}${WEBHOOK_PATHS[channel]}`;
+  callbackUrl(channel: 'whatsapp' | 'instagram', hotel: Pick<Hotel, 'slug'>): string {
+    return webhookUrl(this.config.appBaseUrl, channel, hotel.slug);
   }
 
   private base(channel: 'whatsapp' | 'instagram'): string {
@@ -831,7 +840,7 @@ function message(error: unknown): string {
 }
 
 /** Accepts a bare base/tunnel URL and appends the webhook path when missing. */
-export function resolveCallbackUrl(raw: string, webhookPath: string): string {
+export function resolveCallbackUrl(raw: string, webhookPath: string, slug?: string): string {
   let url: URL;
   try {
     url = new URL(raw.trim());
@@ -842,7 +851,10 @@ export function resolveCallbackUrl(raw: string, webhookPath: string): string {
     throw new BadRequestException('Meta requires an https webhook URL.');
   url.search = '';
   url.hash = '';
-  const path = url.pathname.replace(/\/+$/, '');
-  if (!path.endsWith(webhookPath)) url.pathname = path + webhookPath;
+  // A pasted webhook address (with or without a slug) keeps only what comes before it.
+  const path = url.pathname
+    .replace(/\/+$/, '')
+    .replace(/\/api\/webhooks\/(?:whatsapp|instagram)(?:\/[^/]*)?$/, '');
+  url.pathname = path + webhookPath + (slug ? `/${encodeURIComponent(slug)}` : '');
   return url.toString().replace(/\/+$/, '');
 }

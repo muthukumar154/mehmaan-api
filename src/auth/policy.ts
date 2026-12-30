@@ -31,6 +31,9 @@ export const PERMISSIONS = [
   'product:stock',
   'order:read',
   'order:decide',
+  // Real estate: property listings.
+  'listing:read',
+  'listing:manage',
   'platform:manage',
 ] as const;
 
@@ -76,6 +79,8 @@ const OWNER_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'product:stock',
   'order:read',
   'order:decide',
+  'listing:read',
+  'listing:manage',
 ]);
 
 const STAFF_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
@@ -93,6 +98,8 @@ const STAFF_PERMISSIONS: ReadonlySet<Permission> = new Set<Permission>([
   'product:stock',
   'order:read',
   'order:decide',
+  // Agents see listings; only owners change them.
+  'listing:read',
 ]);
 
 /** Permissions granted by a hotel-level role, ignoring platform admin. */

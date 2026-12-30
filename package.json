@@ -26,6 +26,7 @@
     "images:backfill": "ts-node -T -r tsconfig-paths/register scripts/products/image-sync.ts",
     "seed:pilot": "ts-node -r tsconfig-paths/register scripts/seed/pilot-hotel.ts",
     "seed:pilot-kb": "ts-node -r tsconfig-paths/register scripts/seed/pilot-kb.ts",
+    "seed:nest-realty": "ts-node -r tsconfig-paths/register scripts/seed/nest-realty.ts",
     "admin:promote": "ts-node -r tsconfig-paths/register scripts/admin/promote.ts",
     "admin:demote": "ts-node -r tsconfig-paths/register scripts/admin/promote.ts demote",
     "admin:set-password": "ts-node -r tsconfig-paths/register scripts/admin/set-password.ts",

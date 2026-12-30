@@ -36,7 +36,9 @@ export class InstagramWebhookController {
     private readonly metaApp: MetaAppService,
   ) {}
 
-  @Get()
+  // With or without the business slug: Meta keeps one URL per app, and events
+  // are routed by the number or account they are for.
+  @Get(['/', ':slug'])
   @Public()
   verifyHandshake(@Query() query: Record<string, unknown>, @Res() res: Response): void {
     const mode = text(query['hub.mode']);
@@ -53,7 +55,7 @@ export class InstagramWebhookController {
       .send(challenge ?? '');
   }
 
-  @Post()
+  @Post(['/', ':slug'])
   @Public()
   async receive(
     @Req() request: Request & { rawBody?: Buffer },

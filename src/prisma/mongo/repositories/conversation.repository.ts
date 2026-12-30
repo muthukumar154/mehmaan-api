@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import type { Conversation, Prisma, RetailState } from '../../../generated/prisma-mongo';
+import type {
+  Conversation,
+  Prisma,
+  RealtyChatState,
+  RetailState,
+} from '../../../generated/prisma-mongo';
 import { mongoClient } from '../../mongo.client';
 
 /** Turns kept inline on the conversation document. */
@@ -184,6 +189,10 @@ export class ConversationRepository {
 
   async setRetailState(id: string, retail: RetailState): Promise<void> {
     await this.client.conversation.update({ where: { id }, data: { retail: { set: retail } } });
+  }
+
+  async setRealtyState(id: string, realty: RealtyChatState): Promise<void> {
+    await this.client.conversation.update({ where: { id }, data: { realty: { set: realty } } });
   }
 
   /** A question for the shop's owner; the assistant keeps answering others. */
